@@ -51,15 +51,18 @@ Paperboard v2 is one tablet application with three modes:
   blocked.
 
 Tap once to show the white top and bottom controls and tap again to hide them.
-Screen content scrolls continuously. The latest 100 displays are retained;
-after one hour Screen returns to Dashboard. The old separate Canvas app and
-v1 names are retired—see [docs/v2-migration.md](docs/v2-migration.md).
+Screen content scrolls continuously. The latest 1,000 displays are retained;
+the searchable Screen list can sort, reopen, or delete them. Each display
+remembers its own text size, adjusted with the on-screen `+` and `-` controls.
+After one hour Screen returns to
+Dashboard. The old separate Canvas app and v1 names are retired—see
+[docs/v2-migration.md](docs/v2-migration.md).
 
 Every integration uses the same v2 operation vocabulary:
 
 ```text
 dashboard show|update|list|get|delete|clear|wait
-screen start|present|list|status|events|ack|close
+screen start|present|delete|list|status|events|ack|close
 device status|apps|launch|exit|screenshot|control|command-status
 admin device|client|provider|migrations
 ```

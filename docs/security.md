@@ -42,7 +42,7 @@ device, client, admin, provider, Tailscale, or private hostname values.
   they are device-scoped and capped at 100. In-session navigation history is
   not written to the relay database.
 - Screenshots are returned ephemerally and are not retained by the relay.
-- Screen history is capped at 100 displays; event and asset retention is
+- Screen history is capped at 1,000 displays; event and asset retention is
   bounded.
 
 ## Operational rules

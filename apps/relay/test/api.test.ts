@@ -331,9 +331,48 @@ test("Screen sessions carry structured messages and acknowledged events", async 
   assert.equal(events.json().events[0].value, "pizza");
   const ack = await current.app.inject({ method: "POST", url: `/v2/devices/pure-one/screen/sessions/${sessionId}/events/${event.json().id}/ack`, headers: clientHeaders });
   assert.equal(ack.statusCode, 204);
+
+  const second = await current.app.inject({
+    method: "POST",
+    url: `/v2/devices/pure-one/screen/sessions/${sessionId}/messages`,
+    headers: clientHeaders,
+    payload: { title: "Dessert", body: "Cake", foreground: true, actions: [] },
+  });
+  assert.equal(second.statusCode, 201);
+  const deviceDelete = await current.app.inject({
+    method: "DELETE",
+    url: `/v2/device/pure-one/screen/messages/${second.json().id}`,
+    headers: deviceHeaders,
+  });
+  assert.equal(deviceDelete.statusCode, 204);
+  const afterDeviceDelete = await current.app.inject({
+    method: "GET",
+    url: "/v2/device/pure-one/screen/poll?cursor=0&wait=0",
+    headers: deviceHeaders,
+  });
+  assert.equal(afterDeviceDelete.json().messages.some((item: { id: string }) => item.id === second.json().id), false);
+  const unifiedAfterDeviceDelete = await current.app.inject({
+    method: "GET",
+    url: "/v2/device/pure-one/poll?cursor=0&wait=0",
+    headers: deviceHeaders,
+  });
+  assert.equal(unifiedAfterDeviceDelete.json().presentation.screen_message_id, null);
+
+  const clientDelete = await current.app.inject({
+    method: "DELETE",
+    url: `/v2/devices/pure-one/screen/messages/${message.json().id}`,
+    headers: clientHeaders,
+  });
+  assert.equal(clientDelete.statusCode, 204);
+  const afterClientDelete = await current.app.inject({
+    method: "GET",
+    url: "/v2/device/pure-one/screen/poll?cursor=0&wait=0",
+    headers: deviceHeaders,
+  });
+  assert.equal(afterClientDelete.json().messages.some((item: { id: string }) => item.id === message.json().id), false);
 });
 
-test("Screen history spans sessions and retains the newest 100 displays", async (context) => {
+test("Screen history spans sessions and retains the newest 1000 displays", async (context) => {
   const current = fixture();
   context.after(async () => { await current.adminApp.close(); await current.app.close(); rmSync(current.root, { recursive: true, force: true }); });
   const credentials = await provision(current.adminApp, current.config.adminToken);
@@ -342,7 +381,7 @@ test("Screen history spans sessions and retains the newest 100 displays", async 
   const retained = current.store.createCanvasMessage("pure-one", first.id, { title: "First retained", body: "Still here", actions: [] });
   assert.ok(oldest && retained);
   const second = current.store.createCanvasSession("pure-one", "Second session");
-  for (let index = 0; index < 99; index += 1) {
+  for (let index = 0; index < 999; index += 1) {
     assert.ok(current.store.createCanvasMessage("pure-one", second.id, { title: `Display ${index}`, body: "History", actions: [] }));
   }
 
@@ -351,8 +390,8 @@ test("Screen history spans sessions and retains the newest 100 displays", async 
     headers: { authorization: `Bearer ${credentials.deviceToken}` },
   });
   assert.equal(poll.statusCode, 200);
-  assert.equal(poll.json().messages.length, 100);
-  assert.equal(poll.json().session.messages.length, 100);
+  assert.equal(poll.json().messages.length, 1000);
+  assert.equal(poll.json().session.messages.length, 1000);
   assert.equal(poll.json().messages[0].id, retained.id);
   assert.equal(poll.json().messages[0].session_id, first.id);
   assert.equal(poll.json().messages[0].session_title, "First session");

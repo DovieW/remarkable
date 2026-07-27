@@ -24,6 +24,7 @@ paperboard dashboard show --device DEVICE --title "Build" --body "Running" --rep
 paperboard dashboard wait --device DEVICE --card CARD --until acknowledged
 paperboard screen start --device DEVICE --title "Review"
 paperboard screen present --device DEVICE --session SESSION --title "Choose" --actions '[{"type":"choice","id":"accept","label":"Accept"}]'
+paperboard screen delete --device DEVICE --message MESSAGE
 paperboard device status --device DEVICE
 paperboard device screenshot --device DEVICE --output /tmp/tablet.png
 ```
@@ -33,7 +34,7 @@ Complete namespaces:
 ```text
 dashboard asset upload
 dashboard show | update | list | get | delete | clear | wait
-screen start | present | list | status | events | ack | close
+screen start | present | delete | list | status | events | ack | close
 device status | apps | launch | exit | screenshot | control | command-status
 admin device create | device rotate-token
 admin client create | client list | client scopes | client revoke
@@ -53,7 +54,8 @@ dashboard_asset_upload  dashboard_show       dashboard_update
 dashboard_show_image    dashboard_list       dashboard_get
 dashboard_delete        dashboard_clear      dashboard_wait
 screen_start            screen_present       screen_list
-screen_status           screen_events        screen_ack
+screen_delete           screen_status         screen_events
+screen_ack
 screen_close            device_status        device_apps
 device_launch           device_exit          device_screenshot
 device_control          device_command_status

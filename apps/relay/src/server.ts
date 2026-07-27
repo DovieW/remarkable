@@ -18,6 +18,7 @@ const cardParamSchema = deviceParamSchema.extend({ card: z.string().min(8).max(8
 const assetParamSchema = deviceParamSchema.extend({ asset: z.string().min(8).max(80) });
 const idemSchema = z.string().min(8).max(160);
 const sessionParamSchema = deviceParamSchema.extend({ session: z.string().min(8).max(80) });
+const screenMessageParamSchema = deviceParamSchema.extend({ message: z.string().min(8).max(80) });
 const eventParamSchema = sessionParamSchema.extend({ event: z.string().min(8).max(80) });
 const commandParamSchema = deviceParamSchema.extend({ command: z.string().min(8).max(80) });
 const chatActionParamSchema = deviceParamSchema.extend({ action: z.string().uuid() });
@@ -289,6 +290,17 @@ export function buildServer(config: RelayConfig): RelayServer {
       return reply.code(201).send(receipt(request, "screen.message.present", { ...message, delivery: "queued", foreground_requested: input.foreground, launch, command }));
     } catch (error) { return bad(reply, error); }
   });
+  app.delete("/v2/devices/:device/screen/messages/:message", async (request, reply) => {
+    const actor = client(request, "screen:write");
+    if (!actor) return deny(reply);
+    try {
+      const { device, message } = screenMessageParamSchema.parse(request.params);
+      if (!store.deleteCanvasMessage(device, message)) return reply.code(404).send({ error: "screen message not found" });
+      store.audit(request.id, actor.id, "screen.message.delete", device, "accepted", { message_id: message });
+      changes.emit(device);
+      return reply.code(204).send();
+    } catch (error) { return bad(reply, error); }
+  });
 
   /* One authenticated long-poll drives the unified Dashboard/Screen app. */
   app.get("/v2/device/:device/poll", async (request, reply) => {
@@ -349,6 +361,14 @@ export function buildServer(config: RelayConfig): RelayServer {
       changes.emit(`${device}:chat`);
       return reply.code(202).send(receipt(request, `chat.${action.kind}`, { id: action.id }));
     } catch (error) { return bad(reply, error); }
+  });
+
+  app.delete("/v2/device/:device/screen/messages/:message", async (request, reply) => {
+    const { device, message } = screenMessageParamSchema.parse(request.params);
+    if (!requireDevice(request, store, device)) return deny(reply);
+    if (!store.deleteCanvasMessage(device, message)) return reply.code(404).send({ error: "screen message not found" });
+    changes.emit(device);
+    return reply.code(204).send();
   });
 
   app.post("/v2/integrations/openclaw/:device/chat/actions/claim", async (request, reply) => {

@@ -24,8 +24,21 @@ toggles, sliders, HTTPS links, and handwriting.
 
 Pen events preserve normalized vector points and pressure. The relay also
 creates a PNG preview for consumers that cannot interpret strokes. The newest
-100 displays are retained across sessions. Schema limits keep retained content
+1,000 displays are retained across sessions. Schema limits keep retained content
 well below the 100 MiB safety budget; uploaded assets expire separately.
+
+Screen uses a larger sans-serif reading face. Use the on-screen `+` and `-`
+controls to resize the current display between 75% and 180%; Paperboard
+remembers that scale by display ID, so changing one retained display does not
+resize the others. Pinch gestures are intentionally ignored so they cannot
+interfere with taps or scrolling.
+
+Choose **List** beside **Refresh** to browse all retained displays across
+sessions. The library searches titles, bodies, session names, and action text;
+its sort control cycles through newest, oldest, and title order. Selecting a
+result opens it. Deleting a result or choosing **Dismiss** on the active display
+requires a second confirmation and removes that retained display from the
+relay, not merely from the local view.
 
 If Screen remains open for one hour, Paperboard returns to Dashboard. This
 avoids leaving a transient agent response on the ambient device indefinitely.
@@ -62,15 +75,18 @@ files, or attempt to reproduce a full desktop browser.
   **Screen**, and **Browse**. The black tab is the current destination; black
   fill is not used for destructive actions.
 - **Refresh** and **Exit** are global controls at the top right. Refresh asks
-  the relay for the latest Paperboard state; Exit returns to AppLoad.
+  the relay for the latest Paperboard state; Exit returns to AppLoad. Screen
+  also places **List** directly beside Refresh.
 - The bottom row is contextual. Dashboard contains card navigation, pin,
-  dismiss, and ambient actions; Screen contains message navigation and
-  **Top**; Browse contains reader navigation, menu, address, page reload,
-  bookmark, and **Top** actions.
+  dismiss, and ambient actions; Screen is ordered **Bottom**, **Top**,
+  **Dismiss**, **Prev**, **Next**; Browse contains reader navigation, menu,
+  address, page reload, bookmark, and **Top** actions.
 - **Dismiss Card** requires a second **Confirm Dismiss** tap within five
   seconds. Changing cards, changing destinations, choosing another action, or
   waiting for the timeout cancels it.
 - Vertical drags scroll Screen content smoothly.
+- The on-screen `+` and `-` controls change and remember only the active Screen
+  display's text scale.
 - Reader pages also scroll smoothly; page links are large e-ink-friendly
   targets and browser controls appear in the white bottom bar.
 - Horizontal drags navigate Screen history only after gesture direction is

@@ -135,6 +135,10 @@ export const paperboardUiStateSchema = z.object({
   scroll_offset: z.number().min(0).default(0),
   active_session_id: z.string().regex(CARD_ID_PATTERN).nullable().default(null),
   active_message_id: z.string().regex(CARD_ID_PATTERN).nullable().default(null),
+  screen_font_scales: z.record(
+    z.string().regex(CARD_ID_PATTERN),
+    z.number().min(0.75).max(1.8),
+  ).refine((value) => Object.keys(value).length <= 1000, "at most 1000 screen font scales are retained").default({}),
   last_interaction_at: z.string().datetime().nullable().default(null),
   last_action: z.string().max(80).default(""),
   last_result: z.string().max(300).default(""),

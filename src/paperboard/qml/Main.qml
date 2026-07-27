@@ -29,6 +29,7 @@ Rectangle {
     readonly property color muted: "#66645c"
     readonly property color shade: "#dedbd0"
     readonly property color urgent: "#171713"
+    readonly property color accent: ink
 
     property var cards: []
     property int cursor: 0
@@ -37,12 +38,14 @@ Rectangle {
     property string backendState: "CONNECTING"
     property string backendDetail: "Waiting for the private relay"
     property string pendingSnapshot: ""
+    property string lastVisualSnapshotSignature: ""
     property double lastAppliedAt: 0
     property int partialChanges: 0
     property bool dirtySinceFullRefresh: false
     property double lastFullRefreshAt: 0
     property bool legacyCandidate: false
     property bool controlsVisible: false
+    property bool screenZoomControlsVisible: false
     property bool ambientMode: false
     property string mode: "dashboard"
     property var screenMessages: []
@@ -50,6 +53,13 @@ Rectangle {
     property int screenIndex: Math.max(0, screenMessages.length - 1)
     property string pendingPresentedMessageId: ""
     readonly property var currentScreen: screenMessages.length ? screenMessages[screenIndex] : ({})
+    property var screenFontScales: ({})
+    readonly property real currentScreenFontScale: screenFontScaleFor(currentScreen.id || "")
+    property bool screenLibraryVisible: false
+    property bool screenSearchKeyboardVisible: false
+    property string screenSearchQuery: ""
+    property string screenSortMode: "newest"
+    property string pendingDismissScreenId: ""
     property var selectedValues: ({})
     property double lastInteractionAt: Date.now()
     property string readerTitle: "Web reader"
@@ -93,19 +103,39 @@ Rectangle {
     }
 
     function showControls() {
-        if (controlsVisible) { chromeTimer.restart(); return }
+        if (controlsVisible) {
+            if (mode === "screen") screenZoomControlsVisible = true
+            chromeTimer.restart()
+            return
+        }
         controlsVisible = true
+        screenZoomControlsVisible = mode === "screen"
         chromeTimer.restart()
         visualChanged(1)
         reportState()
     }
 
     function hideControls() {
-        if (!controlsVisible) return
+        if (!controlsVisible && !screenZoomControlsVisible) return
         controlsVisible = false
+        screenZoomControlsVisible = false
         chromeTimer.stop()
         visualChanged(1)
         reportState()
+    }
+
+    function toggleScreenControls() {
+        touchActivity()
+        if (controlsVisible || screenZoomControlsVisible) hideControls()
+        else showControls()
+    }
+
+    function finishScreenSurfaceGesture(startX, startY, endX, endY) {
+        var dx = endX - startX
+        var dy = endY - startY
+        if (Math.abs(dx) > 120 * unit && Math.abs(dx) > Math.abs(dy) * 1.35) {
+            moveScreen(dx < 0 ? 1 : -1)
+        }
     }
 
     function reportState() {
@@ -118,12 +148,14 @@ Rectangle {
             application: "paperboard", protocol_version: 2, mode: mode,
             foreground: true, rendered_cursor: cursor,
             visible_card_id: currentCard.id || null, visible_index: cards.length ? currentIndex : null,
-            card_count: cards.length, ambient_mode: ambientMode, controls_visible: controlsVisible,
+            card_count: cards.length, ambient_mode: ambientMode,
+            controls_visible: controlsVisible || screenZoomControlsVisible,
             history_index: mode === "screen" && screenMessages.length ? screenIndex : null,
             history_count: screenMessages.length,
             scroll_offset: mode === "screen" ? screenFlick.contentY : (mode === "reader" ? readerFlick.contentY : 0),
             active_session_id: reportedScreen.session_id || null,
             active_message_id: reportedScreen.id || null,
+            screen_font_scales: screenFontScales,
             last_interaction_at: new Date(lastInteractionAt).toISOString(),
             last_action: lastAction, last_result: lastResult
         }))
@@ -139,6 +171,131 @@ Rectangle {
         pendingDismissCardId = ""
         dismissConfirmTimer.stop()
         visualChanged(1)
+    }
+
+    function cancelPendingScreenDismiss() {
+        if (!pendingDismissScreenId.length) return
+        pendingDismissScreenId = ""
+        screenDismissConfirmTimer.stop()
+        visualChanged(1)
+    }
+
+    function screenFontScaleFor(messageId) {
+        if (!messageId || screenFontScales[messageId] === undefined) return 1.0
+        return Math.max(0.75, Math.min(1.8, Number(screenFontScales[messageId]) || 1.0))
+    }
+
+    function setCurrentScreenFontScale(value, persist) {
+        if (!currentScreen.id) return
+        var rounded = Math.round(Math.max(0.75, Math.min(1.8, value)) * 20) / 20
+        if (Math.abs(rounded - currentScreenFontScale) < 0.001 && persist !== true) return
+        var next = {}
+        for (var key in screenFontScales) next[key] = screenFontScales[key]
+        next[currentScreen.id] = rounded
+        screenFontScales = next
+        touchActivity()
+        visualChanged(1)
+        if (persist === true) {
+            showToast("Text " + Math.round(rounded * 100) + "%")
+            reportState()
+        }
+    }
+
+    function stepCurrentScreenFontScale(delta) {
+        setCurrentScreenFontScale(currentScreenFontScale + delta, true)
+        controlsVisible = false
+        screenZoomControlsVisible = true
+        chromeTimer.restart()
+        visualChanged(1)
+        reportState()
+    }
+
+    function pruneScreenFontScales() {
+        var next = {}
+        for (var index = 0; index < screenMessages.length; index++) {
+            var id = screenMessages[index].id || ""
+            if (id && screenFontScales[id] !== undefined) next[id] = screenFontScales[id]
+        }
+        screenFontScales = next
+    }
+
+    function screenSearchText(message) {
+        var actions = ""
+        try { actions = JSON.stringify(message.actions || []) } catch (error) {}
+        return ((message.title || "") + "\n" + (message.body || "") + "\n" +
+            (message.session_title || "") + "\n" + actions).toLowerCase()
+    }
+
+    function visibleScreenMessages() {
+        var query = screenSearchQuery.trim().toLowerCase()
+        var visible = []
+        for (var index = 0; index < screenMessages.length; index++) {
+            var message = screenMessages[index]
+            if (!query.length || screenSearchText(message).indexOf(query) >= 0) visible.push(message)
+        }
+        visible.sort(function(left, right) {
+            if (screenSortMode === "title") return String(left.title || "").localeCompare(String(right.title || ""))
+            var comparison = String(left.created_at || "").localeCompare(String(right.created_at || ""))
+            return screenSortMode === "oldest" ? comparison : -comparison
+        })
+        return visible
+    }
+
+    function selectScreenMessage(messageId) {
+        for (var index = 0; index < screenMessages.length; index++) {
+            if (String(screenMessages[index].id || "") === String(messageId)) {
+                screenIndex = index
+                screenLibraryVisible = false
+                screenSearchKeyboardVisible = false
+                screenFlick.contentY = 0
+                selectedValues = ({})
+                touchActivity(); visualChanged(2); reportState()
+                return
+            }
+        }
+    }
+
+    function requestDismissScreen(messageId) {
+        var target = messageId || currentScreen.id || ""
+        if (!target.length) { showToast("No screen to dismiss"); return }
+        if (pendingDismissScreenId === target) {
+            pendingDismissScreenId = ""
+            screenDismissConfirmTimer.stop()
+            endpoint.sendMessage(11, target)
+            lastAction = "screen_delete"
+            lastResult = "Screen dismissal requested"
+            showToast(lastResult)
+            return
+        }
+        pendingDismissScreenId = target
+        screenDismissConfirmTimer.restart()
+        showControls()
+        showToast("Tap Dismiss again to confirm")
+    }
+
+    function cycleScreenSort() {
+        screenSortMode = screenSortMode === "newest" ? "oldest" : (screenSortMode === "oldest" ? "title" : "newest")
+        showToast("Sort " + screenSortMode)
+        visualChanged(1)
+    }
+
+    function screenMarkdownListGutter(markdown, fontPixels) {
+        var lines = String(markdown || "").split("\n")
+        var widestPrefixColumns = 0
+        for (var index = 0; index < lines.length; index++) {
+            var match = lines[index].match(/^(\s*)(?:[-+*]|\d+[.)])\s+/)
+            if (!match) continue
+            var leadingColumns = match[1].replace(/\t/g, "    ").length
+            var marker = lines[index].slice(match[1].length).match(/^(?:[-+*]|\d+[.)])/)
+            var prefixColumns = leadingColumns + (marker ? marker[0].length : 1)
+            widestPrefixColumns = Math.max(widestPrefixColumns, prefixColumns)
+        }
+        if (!widestPrefixColumns) return 0
+        // Qt Markdown paints list markers with a hanging indent. Reserve only
+        // the widest marker glyphs inside the Text item; Markdown's separator
+        // space belongs to the document layout and must not become a page
+        // margin. The gutter still scales with this screen's saved zoom.
+        return Math.ceil(widestPrefixColumns * fontPixels * 0.52)
     }
 
     function requestDismissCard() {
@@ -166,7 +323,13 @@ Rectangle {
     function setMode(nextMode, notify) {
         if (nextMode !== "dashboard" && nextMode !== "screen" && nextMode !== "reader") return
         cancelPendingDismiss()
+        cancelPendingScreenDismiss()
         mode = nextMode
+        if (mode !== "screen") {
+            screenZoomControlsVisible = false
+            screenLibraryVisible = false
+            screenSearchKeyboardVisible = false
+        }
         if (mode !== "reader") readerKeyboardVisible = false
         if (mode === "screen" || mode === "reader") screenHandoffTimer.restart()
         else screenHandoffTimer.stop()
@@ -180,6 +343,17 @@ Rectangle {
         var snapshot
         try { snapshot = JSON.parse(contents) }
         catch (error) { backendState = "ERROR"; backendDetail = "Relay returned invalid JSON"; return }
+        // Relay long polls may return the same complete snapshot repeatedly.
+        // Do not count those transport-level repeats as visual changes: doing
+        // so eventually causes an unnecessary full e-ink cleanup flash while
+        // the visible screen is completely idle.
+        var visualSnapshotSignature = JSON.stringify({
+            cards: snapshot.cards || [],
+            screen: snapshot.screen || null,
+            presentation: snapshot.presentation || null
+        })
+        var visualSnapshotChanged = visualSnapshotSignature !== lastVisualSnapshotSignature
+        lastVisualSnapshotSignature = visualSnapshotSignature
         cards = snapshot.cards || []
         var previousScreenId = currentScreen.id || ""
         screenSession = snapshot.screen ? snapshot.screen.session : null
@@ -210,8 +384,13 @@ Rectangle {
             for (var screenCandidate = 0; screenCandidate < screenMessages.length; screenCandidate++)
                 if (screenMessages[screenCandidate].id === previousScreenId) screenIndex = screenCandidate
         }
-        if (snapshot.ui_state && snapshot.ui_state.mode && lastAppliedAt === 0)
-            mode = ["screen", "reader"].indexOf(snapshot.ui_state.mode) >= 0 ? snapshot.ui_state.mode : "dashboard"
+        if (snapshot.ui_state && lastAppliedAt === 0) {
+            if (snapshot.ui_state.mode)
+                mode = ["screen", "reader"].indexOf(snapshot.ui_state.mode) >= 0 ? snapshot.ui_state.mode : "dashboard"
+            if (snapshot.ui_state.screen_font_scales)
+                screenFontScales = snapshot.ui_state.screen_font_scales
+        }
+        pruneScreenFontScales()
         if (screenMessages.length && (currentScreen.id || "") !== previousScreenId) {
             screenFlick.contentY = 0
             touchActivity()
@@ -225,7 +404,7 @@ Rectangle {
         backendState = cards.length > 0 ? "LIVE" : "CLEAR"
         backendDetail = cards.length > 0 ? cards.length + " queued card" + (cards.length === 1 ? "" : "s") : "No queued output"
         lastAppliedAt = Date.now()
-        visualChanged(2)
+        if (visualSnapshotChanged) visualChanged(2)
         if (ambientMode) selectAmbient(false)
         stateReportTimer.restart()
     }
@@ -258,6 +437,9 @@ Rectangle {
     function moveScreen(delta) {
         if (!screenMessages.length) return
         cancelPendingDismiss()
+        cancelPendingScreenDismiss()
+        screenLibraryVisible = false
+        screenSearchKeyboardVisible = false
         screenIndex = Math.max(0, Math.min(screenMessages.length - 1, screenIndex + delta))
         screenFlick.contentY = 0
         selectedValues = ({})
@@ -504,6 +686,7 @@ Rectangle {
     Timer { id: chromeTimer; interval: 6000; repeat: false; onTriggered: root.hideControls() }
     Timer { id: toastTimer; interval: 2000; repeat: false; onTriggered: { root.toastText = ""; root.visualChanged(1) } }
     Timer { id: dismissConfirmTimer; interval: 5000; repeat: false; onTriggered: root.cancelPendingDismiss() }
+    Timer { id: screenDismissConfirmTimer; interval: 5000; repeat: false; onTriggered: root.cancelPendingScreenDismiss() }
     Timer { id: screenHandoffTimer; interval: 60 * 60 * 1000; repeat: false; onTriggered: root.setMode("dashboard", true) }
     Timer {
         id: startupRefreshTimer
@@ -554,7 +737,8 @@ Rectangle {
                 catch (error) { root.showToast("Invalid remote command") }
             } else if (type === 107) {
                 root.lastAction = contents
-                root.lastResult = contents === "pin" ? "Pin changed" : "Card dismissed"
+                root.lastResult = contents === "pin" ? "Pin changed" :
+                    (contents === "screen_delete" ? "Screen dismissed" : "Card dismissed")
                 root.showToast(root.lastResult)
                 root.reportState()
             } else if (type === 108) {
@@ -665,15 +849,19 @@ Rectangle {
                 }
 
                 Item {
-                    width: Math.max(0, primaryNavigation.width - (3 * 230 + 190 + 150 + 5 * 12) * root.unit)
+                    width: Math.max(0, primaryNavigation.width -
+                        (3 * 230 + 190 + 150 + (root.mode === "screen" ? 150 : 0) +
+                        (root.mode === "screen" ? 6 : 5) * 12) * root.unit)
                     height: 1
                 }
 
                 Repeater {
-                    model: [
+                    model: (root.mode === "screen" ? [
+                        {label: "LIST", action: "list", width: 150}
+                    ] : []).concat([
                         {label: "REFRESH", action: "refresh", width: 190},
                         {label: "EXIT", action: "exit", width: 150}
-                    ]
+                    ])
                     Rectangle {
                         id: globalButton
                         required property var modelData
@@ -698,6 +886,11 @@ Rectangle {
                                 if (globalButton.modelData.action === "refresh") {
                                     endpoint.sendMessage(1, "refresh")
                                     root.showToast("Refreshing Paperboard")
+                                } else if (globalButton.modelData.action === "list") {
+                                    root.setMode("screen", false)
+                                    root.screenLibraryVisible = !root.screenLibraryVisible
+                                    root.screenSearchKeyboardVisible = false
+                                    root.visualChanged(2)
                                 } else root.returnToLauncher()
                             }
                         }
@@ -768,8 +961,8 @@ Rectangle {
                     text: "The board is clear."
                     color: ink
                     font.family: "EB Garamond"
-                    font.pixelSize: 106 * root.unit
-                    font.weight: Font.Medium
+                    font.pixelSize: 98 * root.unit
+                    font.weight: Font.Bold
                     width: parent.width
                     wrapMode: Text.WordWrap
                 }
@@ -812,7 +1005,7 @@ Rectangle {
                     color: ink
                     font.family: "EB Garamond"
                     font.pixelSize: Math.max(66 * root.unit, Math.min(118 * root.unit, 1500 * root.unit / Math.max(12, text.length)))
-                    font.weight: Font.Medium
+                    font.weight: Font.Bold
                     wrapMode: Text.WordWrap
                     maximumLineCount: 3
                     elide: Text.ElideRight
@@ -835,8 +1028,8 @@ Rectangle {
                     text: currentCard.body || ""
                     textFormat: Text.MarkdownText
                     color: ink
-                    font.family: "EB Garamond"
-                    font.pixelSize: 38 * root.unit
+                    font.family: "Noto Sans"
+                    font.pixelSize: 42 * root.unit
                     lineHeight: 1.22
                     wrapMode: Text.WordWrap
                     elide: Text.ElideRight
@@ -864,12 +1057,133 @@ Rectangle {
                 }
             }
 
+            Item {
+                id: screenLibrary
+                anchors.fill: parent
+                anchors.topMargin: 48 * root.unit
+                anchors.bottomMargin: 32 * root.unit
+                visible: root.mode === "screen" && root.screenLibraryVisible
+
+                Row {
+                    id: libraryToolbar
+                    width: parent.width
+                    height: 82 * root.unit
+                    spacing: 12 * root.unit
+
+                    Rectangle {
+                        width: parent.width - sortButton.width - closeLibrary.width - 2 * parent.spacing
+                        height: parent.height
+                        color: paper; border.width: 2 * root.unit; border.color: ink
+                        Text {
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                            anchors.margins: 22 * root.unit
+                            text: root.screenSearchQuery.length ? root.screenSearchQuery : "Search every screen"
+                            color: root.screenSearchQuery.length ? ink : muted
+                            elide: Text.ElideRight
+                            font.family: "Noto Sans"; font.pixelSize: 25 * root.unit
+                        }
+                        MouseArea { anchors.fill: parent; onClicked: {
+                            root.screenSearchKeyboardVisible = true
+                            root.touchActivity(); root.visualChanged(1)
+                        } }
+                    }
+                    Rectangle {
+                        id: sortButton
+                        width: 250 * root.unit; height: parent.height
+                        color: paper; border.width: 2 * root.unit; border.color: ink
+                        Text { anchors.centerIn: parent; text: ("SORT " + root.screenSortMode).toUpperCase(); color: ink; font.family: "Noto Mono"; font.pixelSize: 15 * root.unit; font.bold: true }
+                        MouseArea { anchors.fill: parent; onClicked: root.cycleScreenSort() }
+                    }
+                    Rectangle {
+                        id: closeLibrary
+                        width: 170 * root.unit; height: parent.height
+                        color: ink
+                        Text { anchors.centerIn: parent; text: "CLOSE"; color: paper; font.family: "Noto Mono"; font.pixelSize: 16 * root.unit; font.bold: true }
+                        MouseArea { anchors.fill: parent; onClicked: {
+                            root.screenLibraryVisible = false
+                            root.screenSearchKeyboardVisible = false
+                            root.visualChanged(2)
+                        } }
+                    }
+                }
+
+                Text {
+                    id: libraryCount
+                    anchors.top: libraryToolbar.bottom; anchors.topMargin: 18 * root.unit
+                    width: parent.width
+                    text: root.visibleScreenMessages().length + " SCREEN" + (root.visibleScreenMessages().length === 1 ? "" : "S")
+                    color: muted; font.family: "Noto Mono"; font.pixelSize: 15 * root.unit
+                    font.bold: true; font.letterSpacing: 2 * root.unit
+                }
+
+                ListView {
+                    id: screenList
+                    anchors.top: libraryCount.bottom; anchors.topMargin: 12 * root.unit
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                    clip: true; spacing: 10 * root.unit
+                    model: root.visibleScreenMessages()
+                    boundsBehavior: Flickable.StopAtBounds
+                    delegate: Rectangle {
+                        id: screenListItem
+                        required property var modelData
+                        width: screenList.width
+                        height: 114 * root.unit
+                        color: paper
+                        border.width: 2 * root.unit
+                        border.color: ink
+
+                        Column {
+                            anchors.left: parent.left; anchors.right: deleteScreenButton.left
+                            anchors.top: parent.top; anchors.bottom: parent.bottom
+                            anchors.margins: 18 * root.unit
+                            spacing: 7 * root.unit
+                            Text {
+                                width: parent.width; text: screenListItem.modelData.title || "Untitled screen"
+                                color: ink; elide: Text.ElideRight
+                                font.family: "Noto Sans"; font.pixelSize: 26 * root.unit; font.bold: true
+                            }
+                            Text {
+                                width: parent.width
+                                text: String(screenListItem.modelData.body || "").replace(/[#*_`>\n]+/g, " ")
+                                color: muted; elide: Text.ElideRight
+                                font.family: "Noto Sans"; font.pixelSize: 19 * root.unit
+                            }
+                            Text {
+                                width: parent.width
+                                text: (screenListItem.modelData.session_title || "Screen") + " · " + (screenListItem.modelData.created_at || "")
+                                color: muted; elide: Text.ElideRight
+                                font.family: "Noto Mono"; font.pixelSize: 12 * root.unit
+                            }
+                        }
+                        Rectangle {
+                            id: deleteScreenButton
+                            anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom
+                            width: 220 * root.unit
+                            color: root.pendingDismissScreenId === String(screenListItem.modelData.id || "") ? ink : paper
+                            border.width: 2 * root.unit; border.color: ink
+                            Text {
+                                anchors.centerIn: parent
+                                text: root.pendingDismissScreenId === String(screenListItem.modelData.id || "") ? "CONFIRM" : "DELETE"
+                                color: parent.color === ink ? paper : ink
+                                font.family: "Noto Mono"; font.pixelSize: 15 * root.unit; font.bold: true
+                            }
+                            MouseArea { anchors.fill: parent; onClicked: root.requestDismissScreen(String(screenListItem.modelData.id || "")) }
+                        }
+                        MouseArea {
+                            anchors.left: parent.left; anchors.right: deleteScreenButton.left
+                            anchors.top: parent.top; anchors.bottom: parent.bottom
+                            onClicked: root.selectScreenMessage(String(screenListItem.modelData.id || ""))
+                        }
+                    }
+                }
+            }
+
             Flickable {
                 id: screenFlick
                 anchors.fill: parent
                 anchors.topMargin: 48 * root.unit
                 anchors.bottomMargin: 32 * root.unit
-                visible: root.mode === "screen"
+                visible: root.mode === "screen" && !root.screenLibraryVisible
                 clip: true
                 contentWidth: width
                 contentHeight: Math.max(height, screenColumn.height)
@@ -880,30 +1194,16 @@ Rectangle {
                 onMovementStarted: root.touchActivity()
                 onMovementEnded: { root.visualChanged(1); root.reportState() }
 
-                MouseArea {
-                    width: screenFlick.width
-                    height: Math.max(screenFlick.height, screenColumn.height)
-                    z: -1
-                    preventStealing: false
-                    property real startX
-                    property real startY
-                    onPressed: { startX = mouse.x; startY = mouse.y; root.touchActivity() }
-                    onReleased: {
-                        var dx = mouse.x - startX; var dy = mouse.y - startY
-                        if (Math.abs(dx) > 120 * root.unit && Math.abs(dx) > Math.abs(dy) * 1.35) root.moveScreen(dx < 0 ? 1 : -1)
-                        else if (Math.abs(dx) < 28 * root.unit && Math.abs(dy) < 28 * root.unit) root.controlsVisible ? root.hideControls() : root.showControls()
-                    }
-                }
-
                 Column {
                     id: screenColumn
+                    z: 1
                     width: screenFlick.width
                     height: childrenRect.height + 60 * root.unit
                     spacing: 24 * root.unit
                     Text {
                         text: root.currentScreen.title || "Screen is ready."
                         width: parent.width; color: ink; wrapMode: Text.WordWrap
-                        font.family: "EB Garamond"; font.pixelSize: 76 * root.unit; font.weight: Font.Medium
+                        font.family: "EB Garamond"; font.pixelSize: 78 * root.unit * root.currentScreenFontScale; font.weight: Font.Bold
                     }
                     Image {
                         visible: root.currentScreen.asset_path !== undefined
@@ -914,10 +1214,14 @@ Rectangle {
                     }
                     Text {
                         text: root.currentScreen.body || "An agent can present content through the API, CLI, or MCP server."
-                        textFormat: Text.MarkdownText; color: ink; width: parent.width; height: implicitHeight
-                        wrapMode: Text.WordWrap; font.family: "EB Garamond"; font.pixelSize: 34 * root.unit; lineHeight: 1.18
+                        textFormat: Text.MarkdownText; color: ink
+                        width: parent.width
+                        leftPadding: root.screenMarkdownListGutter(text, font.pixelSize)
+                        height: implicitHeight
+                        wrapMode: Text.WordWrap; font.family: "Noto Sans"; font.pixelSize: 42 * root.unit * root.currentScreenFontScale; lineHeight: 1.22
                     }
                     Flow {
+                        id: screenActionFlow
                         width: parent.width; height: childrenRect.height; spacing: 12 * root.unit
                         Repeater {
                             model: root.currentScreen.actions || []
@@ -1000,6 +1304,83 @@ Rectangle {
                             }
                         }
                     }
+                }
+
+                // Keep passive screen chrome taps above rendered text, but out
+                // of the action region so interactive screen controls retain
+                // their own pointer handling. Flickable may still steal a
+                // vertical drag because preventStealing remains false.
+                MouseArea {
+                    id: screenContentTapArea
+                    width: screenFlick.width
+                    height: Math.max(0, screenActionFlow.y)
+                    z: 2
+                    preventStealing: false
+                    property real startX: 0
+                    property real startY: 0
+                    onPressed: function(mouse) {
+                        startX = mouse.x
+                        startY = mouse.y
+                        root.touchActivity()
+                    }
+                    onReleased: function(mouse) {
+                        root.finishScreenSurfaceGesture(startX, startY, mouse.x, mouse.y)
+                    }
+                    TapHandler {
+                        gesturePolicy: TapHandler.DragThreshold
+                        onTapped: root.toggleScreenControls()
+                    }
+                }
+
+                MouseArea {
+                    id: screenTrailingTapArea
+                    y: screenActionFlow.y + screenActionFlow.height
+                    width: screenFlick.width
+                    height: Math.max(0, Math.max(screenFlick.height, screenColumn.height) - y)
+                    z: 2
+                    preventStealing: false
+                    property real startX: 0
+                    property real startY: 0
+                    onPressed: function(mouse) {
+                        startX = mouse.x
+                        startY = mouse.y
+                        root.touchActivity()
+                    }
+                    onReleased: function(mouse) {
+                        root.finishScreenSurfaceGesture(startX, startY, mouse.x, mouse.y)
+                    }
+                    TapHandler {
+                        gesturePolicy: TapHandler.DragThreshold
+                        onTapped: root.toggleScreenControls()
+                    }
+                }
+
+            }
+
+            OnScreenKeyboard {
+                id: screenSearchKeyboard
+                visible: root.mode === "screen" && root.screenLibraryVisible && root.screenSearchKeyboardVisible
+                z: 45
+                anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                height: 430 * root.unit
+                unitScale: root.unit
+                terminalMode: false
+                ink: root.ink; paper: root.paper; rule: root.muted; soft: root.shade
+                onTextRequested: (value, ctrl, alt) => {
+                    root.screenSearchQuery += value
+                    root.touchActivity(); root.visualChanged(1)
+                }
+                onKeyRequested: (value, ctrl, alt, shift) => {
+                    if (value === "backspace") root.screenSearchQuery = root.screenSearchQuery.slice(0, -1)
+                    root.touchActivity(); root.visualChanged(1)
+                }
+                onSubmitRequested: {
+                    root.screenSearchKeyboardVisible = false
+                    root.visualChanged(2)
+                }
+                onCancelRequested: {
+                    root.screenSearchKeyboardVisible = false
+                    root.visualChanged(2)
                 }
             }
 
@@ -1146,6 +1527,46 @@ Rectangle {
             z: 9
         }
 
+        Column {
+            id: screenZoomControls
+            anchors.right: parent.right
+            anchors.rightMargin: 12 * root.unit
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 8 * root.unit
+            visible: root.mode === "screen" && root.screenZoomControlsVisible
+            z: 10
+
+            Repeater {
+                model: [
+                    { label: "+", delta: 0.1 },
+                    { label: "\u2212", delta: -0.1 }
+                ]
+
+                Rectangle {
+                    required property var modelData
+                    width: 82 * root.unit
+                    height: 82 * root.unit
+                    color: paper
+                    border.width: 2 * root.unit
+                    border.color: ink
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: modelData.label
+                        color: ink
+                        font.family: "Noto Sans"
+                        font.pixelSize: 42 * root.unit
+                        font.weight: Font.Bold
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: root.stepCurrentScreenFontScale(Number(modelData.delta))
+                    }
+                }
+            }
+        }
+
         Row {
             id: controls
             anchors.bottom: parent.bottom
@@ -1159,7 +1580,7 @@ Rectangle {
                 model: root.mode === "reader"
                     ? ["BACK", "FORWARD", "MENU", "ADDRESS", "RELOAD", root.readerBookmarked ? "UNSAVE" : "SAVE", "TOP"]
                     : (root.mode === "screen"
-                        ? ["PREV", "NEXT", "TOP"]
+                        ? ["BOTTOM", "TOP", root.pendingDismissScreenId === (root.currentScreen.id || "") && root.pendingDismissScreenId.length ? "CONFIRM" : "DISMISS", "PREV", "NEXT"]
                         : ["PREV", "NEXT", "PIN", root.pendingDismissCardId === (root.currentCard.id || "") && root.pendingDismissCardId.length ? "CONFIRM DISMISS" : "DISMISS CARD", "AMBIENT"])
                 Rectangle {
                     required property string modelData
@@ -1181,8 +1602,10 @@ Rectangle {
                         onPressed: root.showControls()
                         onClicked: {
                             if (modelData !== "DISMISS CARD" && modelData !== "CONFIRM DISMISS") root.cancelPendingDismiss()
+                            if (modelData !== "DISMISS" && modelData !== "CONFIRM") root.cancelPendingScreenDismiss()
                             if (modelData === "PREV") root.mode === "screen" ? root.moveScreen(-1) : root.move(-1)
                             else if (modelData === "NEXT") root.mode === "screen" ? root.moveScreen(1) : root.move(1)
+                            else if (modelData === "BOTTOM") { screenFlick.contentY = Math.max(0, screenFlick.contentHeight - screenFlick.height); root.touchActivity(); root.visualChanged(1); root.reportState() }
                             else if (modelData === "TOP") { if (root.mode === "reader") readerFlick.contentY = 0; else screenFlick.contentY = 0; root.touchActivity(); root.visualChanged(1) }
                             else if (modelData === "BACK") root.readerBack()
                             else if (modelData === "FORWARD") root.readerForward()
@@ -1192,6 +1615,7 @@ Rectangle {
                             else if (modelData === "SAVE" || modelData === "UNSAVE") root.readerToggleBookmark()
                             else if (modelData === "PIN" && root.currentCard.id) endpoint.sendMessage(5, root.currentCard.id)
                             else if (modelData === "DISMISS CARD" || modelData === "CONFIRM DISMISS") root.requestDismissCard()
+                            else if (modelData === "DISMISS" || modelData === "CONFIRM") root.requestDismissScreen()
                             else if (modelData === "AMBIENT") { if (root.ambientMode) { root.ambientMode = false; root.visualChanged(1); root.showToast("Ambient mode off"); root.reportState() } else root.selectAmbient(true) }
                         }
                     }
@@ -1206,8 +1630,8 @@ Rectangle {
             z: root.controlsVisible ? 5 : 30
             property real startX: 0
             property real startY: 0
-            onPressed: { startX = mouse.x; startY = mouse.y; root.touchActivity() }
-            onReleased: {
+            onPressed: function(mouse) { startX = mouse.x; startY = mouse.y; root.touchActivity() }
+            onReleased: function(mouse) {
                 var dx = mouse.x - startX
                 var dy = mouse.y - startY
                 if (Math.abs(dx) > 120 * root.unit && Math.abs(dx) > Math.abs(dy) * 1.35) root.mode === "screen" ? root.moveScreen(dx < 0 ? 1 : -1) : root.move(dx < 0 ? 1 : -1)

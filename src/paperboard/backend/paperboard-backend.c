@@ -33,7 +33,7 @@
 enum {
     MSG_REFRESH = 1, MSG_ACCEPT = 2, MSG_REJECT = 3, MSG_DISMISS = 4, MSG_PIN = 5,
     MSG_UI_STATE = 6, MSG_COMMAND_RESULT = 7, MSG_CANVAS_EVENT = 8, MSG_READER_OPEN = 9,
-    MSG_READER_BOOKMARK = 10,
+    MSG_READER_BOOKMARK = 10, MSG_SCREEN_DELETE = 11,
     MSG_STATUS = 101, MSG_CANDIDATE = 102, MSG_ERROR = 103, MSG_LAST_GOOD = 104,
     MSG_SNAPSHOT = 105, MSG_COMMAND = 106, MSG_ACTION_RESULT = 107, MSG_READER = 108,
     MSG_READER_BOOKMARKS = 109,
@@ -518,6 +518,17 @@ static void relay_canvas_event(const char *body) {
     free(response.data); json_object_put(root);
 }
 
+static void relay_screen_delete(const char *message_id) {
+    char url[4700]; struct buffer response = { 0 };
+    if (!valid_id(message_id)) { send_message(MSG_ERROR, "Screen identifier is invalid."); return; }
+    snprintf(url, sizeof(url), "%s/v2/device/%s/screen/messages/%s", config.relay_url, config.device_id, message_id);
+    if (http_json_method(url, "DELETE", NULL, &response, 15L) == 0) {
+        send_message(MSG_ACTION_RESULT, "screen_delete");
+        force_refresh = 1;
+    } else send_message(MSG_ERROR, "Screen could not be dismissed");
+    free(response.data);
+}
+
 static void relay_reader_open(const char *body) {
     char url[4600]; struct buffer response = { 0 };
     snprintf(url, sizeof(url), "%s/v2/device/%s/reader", config.relay_url, config.device_id);
@@ -589,6 +600,7 @@ int main(int argc, char **argv) {
         else if (header.type == MSG_CANVAS_EVENT && config.relay_mode) relay_canvas_event(contents);
         else if (header.type == MSG_READER_OPEN && config.relay_mode) relay_reader_open(contents);
         else if (header.type == MSG_READER_BOOKMARK && config.relay_mode) relay_reader_bookmark(contents);
+        else if (header.type == MSG_SCREEN_DELETE && config.relay_mode) relay_screen_delete(contents);
     }
     stopping = 1; free(contents); close(socket_fd);
     if (!thread_started) curl_global_cleanup();

@@ -17,7 +17,7 @@ type CanvasMessageRow = { id: string; session_id: string; cursor: number; title:
 type CanvasHistoryRow = CanvasMessageRow & { session_title: string };
 export interface ReaderBookmark { url: string; title: string; created_at: string; }
 
-export const CANVAS_HISTORY_LIMIT = 100;
+export const CANVAS_HISTORY_LIMIT = 1000;
 
 export interface DeviceStatus {
   id: string;
@@ -504,6 +504,24 @@ export class Store {
       this.advanceCanvasCursor(deviceId);
       this.pruneCanvasHistory(deviceId);
       return this.getCanvasMessage(sessionId, id)!;
+    });
+  }
+
+  deleteCanvasMessage(deviceId: string, messageId: string): boolean {
+    return this.transaction(() => {
+      const row = this.db.prepare(`
+        SELECT message.session_id
+        FROM canvas_messages AS message
+        JOIN canvas_sessions AS session ON session.id=message.session_id
+        WHERE session.device_id=? AND message.id=?
+      `).get(deviceId, messageId) as { session_id: string } | undefined;
+      if (!row) return false;
+      const removed = this.db.prepare("DELETE FROM canvas_messages WHERE id=?").run(messageId).changes === 1;
+      if (!removed) return false;
+      this.db.prepare("UPDATE canvas_sessions SET updated_at=? WHERE id=?").run(new Date().toISOString(), row.session_id);
+      this.db.prepare("UPDATE devices SET screen_target_id=NULL WHERE id=? AND screen_target_id=?").run(deviceId, messageId);
+      this.advanceCanvasCursor(deviceId);
+      return true;
     });
   }
 

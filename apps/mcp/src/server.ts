@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { z } from "zod";
 
-export type PaperboardToolClient = Pick<PaperboardClient, "uploadAsset" | "show" | "update" | "list" | "get" | "delete" | "clear" | "status" | "command" | "commandStatus" | "deviceStatus" | "deviceApps" | "deviceLaunch" | "deviceExit" | "deviceScreenshot" | "createScreenSession" | "listScreenSessions" | "getScreenSession" | "presentScreen" | "screenEvents" | "acknowledgeScreenEvent" | "closeScreenSession">;
+export type PaperboardToolClient = Pick<PaperboardClient, "uploadAsset" | "show" | "update" | "list" | "get" | "delete" | "clear" | "status" | "command" | "commandStatus" | "deviceStatus" | "deviceApps" | "deviceLaunch" | "deviceExit" | "deviceScreenshot" | "createScreenSession" | "listScreenSessions" | "getScreenSession" | "presentScreen" | "deleteScreenMessage" | "screenEvents" | "acknowledgeScreenEvent" | "closeScreenSession">;
 
 export interface PaperboardMcpServerOptions {
   defaultDevice?: string;
@@ -118,6 +118,7 @@ export function createPaperboardMcpServer(client: PaperboardToolClient, options:
     title: "Present Paperboard Screen", description: "Present interactive content and foreground the unified Paperboard app by default. The title is already rendered as the screen heading; do not repeat it as the first Markdown heading.",
     inputSchema: { device, session: z.string(), title: z.string(), body: z.string().default(""), actions: z.array(z.unknown()).default([]), replace_key: z.string().optional(), foreground: z.boolean().default(true) },
   }, async ({ device, session, ...message }) => result(await client.presentScreen(device, session, screenMessageInputSchema.parse(message))));
+  server.registerTool(operation("screen.message.delete").mcp, { title: "Delete Paperboard Screen", description: "Delete one retained Screen message by its message ID.", inputSchema: { device, message: z.string() } }, async ({ device, message }) => { await client.deleteScreenMessage(device, message); return result({ deleted: message }); });
   server.registerTool(operation("screen.event.list").mcp, { title: "Read Paperboard Screen interactions", description: "Read user interaction events from a screen after a cursor.", inputSchema: { device, session: z.string(), after: z.number().int().min(0).default(0) } }, async ({ device, session, after }) => result(await client.screenEvents(device, session, after)));
   server.registerTool(operation("screen.event.ack").mcp, { title: "Acknowledge Paperboard Screen interaction", description: "Acknowledge one processed Screen event.", inputSchema: { device, session: z.string(), event: z.string() } }, async ({ device, session, event }) => { await client.acknowledgeScreenEvent(device, session, event); return result({ acknowledged: event }); });
   server.registerTool(operation("screen.session.close").mcp, { title: "Close Paperboard Screen", description: "Close a Screen session without exiting the tablet app.", inputSchema: { device, session: z.string() } }, async ({ device, session }) => result(await client.closeScreenSession(device, session)));

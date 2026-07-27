@@ -27,6 +27,7 @@ test("lists the agent tools and maps progress input to a replaceable card", asyn
     listScreenSessions: async () => ({ sessions: [] }),
     getScreenSession: async () => ({ id: "session-12345678", messages: [] }),
     presentScreen: async () => ({ id: "message-12345678" }),
+    deleteScreenMessage: async () => undefined,
     screenEvents: async () => ({ events: [] }),
     acknowledgeScreenEvent: async () => undefined,
     closeScreenSession: async () => ({ status: "closed" }),
@@ -62,7 +63,8 @@ test("uses the configured default device when a tool call omits it", async (cont
     command: async () => ({}), commandStatus: async () => ({}), deviceStatus: async () => ({}), deviceApps: async () => ({}),
     deviceLaunch: async () => ({}), deviceExit: async () => ({}), deviceScreenshot: async () => Buffer.alloc(0),
     createScreenSession: async () => ({}), listScreenSessions: async () => ({}), getScreenSession: async () => ({}),
-    presentScreen: async () => ({}), screenEvents: async () => ({}), acknowledgeScreenEvent: async () => undefined,
+    presentScreen: async () => ({}), deleteScreenMessage: async () => undefined,
+    screenEvents: async () => ({}), acknowledgeScreenEvent: async () => undefined,
     closeScreenSession: async () => ({}),
   } as PaperboardToolClient;
   const server = createPaperboardMcpServer(relay, { defaultDevice: "paper-pure" });
