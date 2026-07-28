@@ -747,14 +747,23 @@ export class Store {
   chatSnapshot(deviceId: string, sessionKey?: string): Record<string, unknown> {
     const agents = (this.db.prepare("SELECT id,name_enc FROM chat_agents WHERE device_id=? ORDER BY id").all(deviceId) as Array<{id:string;name_enc:string}>).map((row) => ({ id: row.id, name: decryptSecret(row.name_enc, this.masterKey) }));
     const agentNames = new Map(agents.map((agent) => [agent.id, agent.name]));
-    const sessions = (this.db.prepare("SELECT * FROM chat_sessions WHERE device_id=? ORDER BY pinned DESC,updated_at DESC LIMIT 100").all(deviceId) as Array<Record<string, unknown>>).map((row) => {
+    const sessions = (this.db.prepare(`
+      SELECT chat_sessions.*,
+        (SELECT count(*) FROM chat_messages
+          WHERE chat_messages.device_id=chat_sessions.device_id
+            AND chat_messages.session_key=chat_sessions.session_key) AS message_count
+      FROM chat_sessions
+      WHERE device_id=?
+      ORDER BY pinned DESC,updated_at DESC
+      LIMIT 100
+    `).all(deviceId) as Array<Record<string, unknown>>).map((row) => {
       const preview = this.db.prepare("SELECT role,body_enc,created_at FROM chat_messages WHERE device_id=? AND session_key=? ORDER BY created_at DESC LIMIT 1")
         .get(deviceId, String(row.session_key)) as { role: string; body_enc: string; created_at: string } | undefined;
       return {
         session_key: row.session_key, agent_id: row.agent_id, agent_name: agentNames.get(String(row.agent_id)) ?? row.agent_id,
         channel: row.channel, source: row.source, title: decryptSecret(String(row.title_enc), this.masterKey), updated_at: row.updated_at,
         preview: preview ? decryptSecret(preview.body_enc, this.masterKey).replace(/\s+/g, " ").trim().slice(0, 180) : "",
-        preview_role: preview?.role ?? null, last_message_at: preview?.created_at ?? null,
+        preview_role: preview?.role ?? null, last_message_at: preview?.created_at ?? null, message_count: Number(row.message_count),
         archived: Boolean(row.archived), pinned: Boolean(row.pinned), hidden: Boolean(row.hidden), unread: Number(row.unread), run_status: row.run_status, run_id: row.run_id,
       };
     });

@@ -171,7 +171,12 @@ int main(int argc, char **argv) {
         free(body); body = calloc(header.length + 1U, 1); if (!body || (header.length && recv(socket_fd, body, header.length, 0) != (ssize_t)header.length)) break;
         if (header.type == MSG_SYSTEM_TERMINATE) break;
         if (header.type == MSG_SYSTEM_NEW_COORDINATOR) { pthread_mutex_lock(&state_lock); refresh = 1; pthread_mutex_unlock(&state_lock); }
-        else if (header.type == MSG_SELECT) { pthread_mutex_lock(&state_lock); snprintf(selected, sizeof(selected), "%s", body); refresh = 1; pthread_mutex_unlock(&state_lock); }
+        else if (header.type == MSG_SELECT) {
+            pthread_mutex_lock(&state_lock);
+            snprintf(selected, sizeof(selected), "%s", !strcmp(body, "__list__") ? "" : body);
+            refresh = 1;
+            pthread_mutex_unlock(&state_lock);
+        }
         else if (header.type == MSG_ACTION) post_action(body);
     }
     stopping = 1; shutdown(socket_fd, SHUT_RDWR); close(socket_fd); if (started) pthread_join(thread, NULL); free(body); curl_global_cleanup(); return 0;

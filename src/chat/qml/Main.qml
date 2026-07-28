@@ -71,7 +71,7 @@ Rectangle {
         var now=Date.now();if(now-lastBackAt<700)return
         lastBackAt=now;conversationOpen=false;keyboardVisible=false;inputMode="message";editorText=draftText
         selectedSession="";selectedTitle="Chat";selectedAgent="";messages=[];actions=[];messageRevision=""
-        endpoint.sendMessage(1,"")
+        endpoint.sendMessage(1,"__list__")
         Qt.callLater(function(){ghostBuster.forceClearNow("chat list return")})
     }
     function visibleMessages(rows) {
@@ -129,7 +129,9 @@ Rectangle {
     function sessionMeta(item) {
         var agent=String(item.agent_name||item.agent_id||"")
         var channel=channelLabel(item.channel)
-        return agent+(channel.length?"  ·  "+channel:"")+(item.run_status==="working"?"  ·  WORKING":"")
+        var count=Math.max(0,Number(item.message_count)||0)
+        var messages=count===1?"1 message":count+" messages"
+        return agent+(channel.length?"  ·  "+channel:"")+"  ·  "+messages+(item.run_status==="working"?"  ·  WORKING":"")
     }
     function lastUserMessage(status) {
         for(var i=messages.length-1;i>=0;i--)if(messages[i].role==="user"&&(!status||messages[i].status===status))return messages[i]
@@ -180,7 +182,7 @@ Rectangle {
         else if(row.status==="processing")resultText=pendingLabel+" · working"
         else if(row.status==="completed"){
             resultText=completionLabel(pendingKind);resultError=false
-            if(pendingKind==="hide"){conversationOpen=false;listMode="removed";endpoint.sendMessage(1,"")}
+            if(pendingKind==="hide"){conversationOpen=false;listMode="removed";endpoint.sendMessage(1,"__list__")}
             pendingActionId="";pendingKind="";pendingLabel="";pendingMessageId=""
         } else if(row.status==="failed"){
             resultText=row.detail&&row.detail.length?row.detail:"Action failed";resultError=true

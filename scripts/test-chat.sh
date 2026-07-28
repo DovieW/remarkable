@@ -13,6 +13,8 @@ grep -Fq 'text:"RESTORE"' "$qml" || die 'secondary conversation views lack Resto
 ! grep -Fq 'HIDDEN' "$qml" || die 'the unclear Hidden label remains in Chat'
 grep -Fq 'root.contextualActions()' "$qml" || die 'conversation controls are not state-aware'
 grep -Fq 'onClicked:root.returnToConversationList()' "$qml" || die 'Back is not isolated from app Exit'
+grep -Fq 'endpoint.sendMessage(1,"__list__")' "$qml" || die 'Back still relies on an ambiguous empty AppLoad message'
+grep -Fq 'item.message_count' "$qml" || die 'conversation rows do not show their message count'
 grep -Fq 'visibleMessages(snapshot.messages||[])' "$qml" || die 'defensive duplicate suppression is missing'
 grep -Fq 'anchors.top:parent.top;anchors.margins:20*unit' "$qml" || die 'message text still risks a circular height binding'
 grep -Fq 'if(conversationOpen&&changed)' "$qml" || die 'unchanged snapshots still force the conversation scroll position'
