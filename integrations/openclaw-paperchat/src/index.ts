@@ -128,10 +128,26 @@ function isPaperChatKey(key:string){
   return key.startsWith("paperchat:")||key.includes(":paperchat:");
 }
 
+function directSessionIdentity(key:string){
+  const match=key.match(/^agent:[^:]+:([^:]+):direct:(.+)$/);
+  return match?{channel:match[1],identity:match[2]}:null;
+}
+
+function directSessionTitle(key:string,channel:string){
+  const direct=directSessionIdentity(key);
+  if(!direct)return"";
+  const rawChannel=channel||direct.channel;
+  const normalizedChannel=rawChannel.toLowerCase();
+  const name=normalizedChannel==="sms"?"SMS":rawChannel.replace(/[-_]+/g," ").replace(/\b\w/g,(value)=>value.toUpperCase());
+  let identity=direct.identity;
+  try{identity=decodeURIComponent(identity);}catch{}
+  return `${name} - ${identity}`;
+}
+
 function shouldImportSession(key:string,entry:any,owned:Map<string,string>,mode:ImportMode){
   if([":global:",":unknown:",":system:",":explicit:"].some((part)=>key.includes(part)))return false;
   if(mode==="all")return true;
-  return owned.has(key)||isPaperChatKey(key)||paperChatMarker(entry)!==null;
+  return owned.has(key)||isPaperChatKey(key)||directSessionIdentity(key)!==null||paperChatMarker(entry)!==null;
 }
 
 function entries(api:Api){
@@ -148,7 +164,7 @@ async function inventory(api:Api,owned:Map<string,string>=ownedSessions,mode:Imp
   const messages:any[]=[];
   const replaceSessionMessages:string[]=[];
   for(const [key,{entry}] of selected){
-    if(owned.has(key))continue;
+    if(isPaperChatKey(key)&&owned.has(key))continue;
     const version=String(entry?.updatedAt||"");if(historyVersions.get(key)===version)continue;
     const imported=await history(key,entry);
     messages.push(...imported);replaceSessionMessages.push(key);historyVersions.set(key,version);
@@ -160,9 +176,9 @@ async function inventory(api:Api,owned:Map<string,string>=ownedSessions,mode:Imp
     const marker=paperChatMarker(entry);
     const explicit=String(marker?.title||entry.label||entry.displayName||"").trim();
     const usefulExplicit=explicit&&explicit.toLowerCase()!=="conversation";
-    const source=owned.has(key)||isPaperChatKey(key)?"paperchat":"openclaw";
+    const source=isPaperChatKey(key)?"paperchat":"openclaw";
     const preserveTitle=source==="paperchat"&&!usefulExplicit;
-    const title=usefulExplicit?explicit:derivedTitles.get(key)||derivedTitle([],channel,entry.updatedAt);
+    const title=usefulExplicit?explicit:directSessionTitle(key,channel)||derivedTitles.get(key)||derivedTitle([],channel,entry.updatedAt);
     return{session_key:key,agent_id:agentId,channel,title,source,preserve_title:preserveTitle,updated_at:new Date(entry.updatedAt||Date.now()).toISOString(),archived:Boolean(entry.archivedAt),run_status:activeRuns.has(key)?"working":"idle",run_id:null};
   });
   const names=agentNames(api);
@@ -253,5 +269,5 @@ async function run(api:Api,logger:Logger,signal:AbortSignal){
   }
 }
 
-export const __testing={inventory,textContent,stableId,derivedTitle,history,shouldImportSession,paperChatMarker};
+export const __testing={inventory,textContent,stableId,derivedTitle,history,shouldImportSession,paperChatMarker,directSessionIdentity,directSessionTitle};
 export default{id:"paperchat",name:"Paperboard Chat",description:"Private Paper Pure chat bridge",register(api:Api){api.registerService({id:"paperchat-bridge",start:async()=>{controller=new AbortController();await loadState();api.logger.info("paperchat bridge starting");void run(api,api.logger,controller.signal);},stop:async()=>{controller?.abort();for(const run of activeRuns.values())run.abort();await Promise.allSettled(jobs.values());controller=undefined;}});}};

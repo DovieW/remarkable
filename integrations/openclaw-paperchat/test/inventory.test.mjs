@@ -37,32 +37,65 @@ test("inventory bounds visible sessions and imports only user-facing history", a
   }
 });
 
-test("managed inventory exposes only Chat-owned or explicitly labeled sessions", async () => {
+test("managed inventory exposes direct user chats, Chat-owned sessions, and explicit adoptions", async () => {
   const rows = [
     { sessionKey: "agent:main:web:internal-test", entry: { label: "Reply with only OK", updatedAt: 50 } },
     { sessionKey: "agent:main:explicit:helper", entry: { label: "[paperchat] Should still be excluded", updatedAt: 45 } },
+    { sessionKey: "agent:hennie-phone:sms:direct:+18450000000", entry: { lastChannel: "sms", updatedAt: 42 } },
     { sessionKey: "agent:main:sms:adopt-me", entry: { label: "PaperChat: Dovie", updatedAt: 40 } },
     { sessionKey: "paperchat:local-session", entry: { label: "Tablet chat", updatedAt: 30 } },
     { sessionKey: "agent:main:sms:owned-session", entry: { label: "Conversation", updatedAt: 20 } },
   ];
   const api = {
-    config: { agents: { list: [{ id: "main", name: "Atlas" }] } },
+    config: { agents: { list: [{ id: "main", name: "Atlas" }, { id: "hennie-phone", name: "Hennie Phone" }] } },
     runtime: { agent: { session: { listSessionEntries: () => rows } } },
   };
   const owned = new Map([["agent:main:sms:owned-session", "2026-07-21T19:00:00.000Z"]]);
   const result = await __testing.inventory(api, owned, "managed");
   assert.deepEqual(result.sessions.map((session) => session.session_key), [
+    "agent:hennie-phone:sms:direct:+18450000000",
     "agent:main:sms:adopt-me",
     "paperchat:local-session",
     "agent:main:sms:owned-session",
   ]);
-  assert.equal(result.sessions[0].title, "Dovie");
+  assert.equal(result.sessions[0].title, "SMS - +18450000000");
   assert.equal(result.sessions[0].source, "openclaw");
-  assert.equal(result.sessions[1].source, "paperchat");
-  assert.equal(result.sessions[2].preserve_title, true);
-  assert.deepEqual(result.agents, [{ id: "main", name: "Atlas" }]);
+  assert.equal(result.sessions[1].title, "Dovie");
+  assert.equal(result.sessions[2].source, "paperchat");
+  assert.equal(result.sessions[2].preserve_title, false);
+  assert.equal(result.sessions[3].source, "openclaw");
+  assert.equal(result.sessions[3].preserve_title, false);
+  assert.deepEqual(result.agents, [{ id: "main", name: "Atlas" }, { id: "hennie-phone", name: "Hennie Phone" }]);
   assert.equal(result.inventory_complete, true);
   assert.ok(result.inventory_generation);
+});
+
+test("continued direct sessions remain OpenClaw-owned and refresh their history", async () => {
+  const root = await mkdtemp(join(tmpdir(), "paperchat-direct-"));
+  try {
+    const transcript = join(root, "session.jsonl");
+    await writeFile(transcript, JSON.stringify({
+      id: "sms-user",
+      timestamp: "2026-07-21T20:00:00.000Z",
+      message: { role: "user", content: "Refresh this imported chat" },
+    }), { mode: 0o600 });
+    const sessionKey = "agent:dovie-phone:sms:direct:+18450000000";
+    const api = {
+      config: { agents: { list: [{ id: "dovie-phone", name: "Dovie Phone" }] } },
+      runtime: { agent: { session: { listSessionEntries: () => [{
+        sessionKey,
+        entry: { sessionFile: transcript, lastChannel: "sms", updatedAt: 40 },
+      }] } } },
+    };
+    const result = await __testing.inventory(api, new Map([[sessionKey, "2026-07-21T19:00:00.000Z"]]), "managed");
+    assert.equal(result.sessions[0].source, "openclaw");
+    assert.equal(result.sessions[0].preserve_title, false);
+    assert.equal(result.sessions[0].title, "SMS - +18450000000");
+    assert.deepEqual(result.messages.map((message) => message.body), ["Refresh this imported chat"]);
+    assert.deepEqual(result.replace_session_messages, [sessionKey]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("owned PaperChat sessions are not re-imported and action message ids are stable", async () => {

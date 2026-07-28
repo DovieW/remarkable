@@ -11,16 +11,19 @@ stock notebook UI, Paperboard (including Screen), or PaperTerm.
   Selecting a row opens the full-screen conversation.
 - New chats use a `paperchat:` session key and a selected OpenClaw agent.
 - The normal list is intentionally managed, not a raw OpenClaw session dump.
-  It contains chats created or continued in Chat plus OpenClaw sessions that
-  were explicitly adopted for Chat. Internal tool, test, explicit-helper,
-  global, unknown, and system sessions never appear.
+  It contains chats created in Chat, direct user transport sessions such as SMS
+  and Telegram, plus other OpenClaw sessions that were explicitly adopted for
+  Chat. Internal tool, test, explicit-helper, global, unknown, and system
+  sessions never appear.
 - Adopt an existing OpenClaw session by labeling it `[paperchat] Name` or
   `PaperChat: Name`. The marker is removed from the title shown on the tablet.
   A continued imported session uses `deliver: false`, so a reply requested
   from Chat stays in Chat instead of also appearing in Telegram.
 - Each row presents its useful title, latest-message preview, human agent name,
-  and channel. Search covers all four fields instead of exposing technical
-  session keys as the primary navigation model.
+  and channel. Unlabeled direct sessions use the same channel-and-identity
+  convention as OpenClaw's dashboard, for example `SMS - +15551234567`.
+  Search covers all four fields instead of exposing technical session keys as
+  the primary navigation model.
 - Replies remain queued while Chat is closed. Posting never launches the app.
 - The private relay cache is bounded to 100 conversations and 500 messages per
   conversation. Titles, bodies, and queued action payloads are AES-256-GCM
