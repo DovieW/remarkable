@@ -83,10 +83,14 @@ export const chatActionLeaseSchema = z.object({
 });
 
 export const chatBridgeSyncSchema = z.object({
+  inventory_complete: z.boolean().default(false),
+  inventory_generation: z.string().datetime().nullable().default(null),
   agents: z.array(z.object({ id: z.string().min(1).max(160), name: z.string().trim().min(1).max(160) })).max(100).default([]),
   sessions: z.array(z.object({
     session_key: z.string().min(8).max(240), agent_id: z.string().min(1).max(160),
     channel: z.string().min(1).max(80), title: z.string().trim().min(1).max(160),
+    source: z.enum(["paperchat", "openclaw"]).default("openclaw"),
+    preserve_title: z.boolean().default(false),
     updated_at: z.string().datetime(), archived: z.boolean().default(false),
     run_status: z.enum(["idle", "working", "failed"]).default("idle"), run_id: z.string().max(240).nullable().default(null),
   })).max(100).default([]),

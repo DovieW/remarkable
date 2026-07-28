@@ -8,7 +8,7 @@ qml="$ROOT/src/chat/qml/Main.qml"
 keyboard="$ROOT/src/shared/qml/OnScreenKeyboard.qml"
 
 grep -Fq 'listMode: "inbox"' "$qml" || die 'Inbox view is missing'
-grep -Fq '["INBOX","ARCHIVED","REMOVED","SEARCH","NEW"]' "$qml" || die 'conversation list navigation is incomplete'
+grep -Fq '["RECENT","ARCHIVED","REMOVED","SEARCH","NEW"]' "$qml" || die 'conversation list navigation is incomplete'
 grep -Fq 'text:"RESTORE"' "$qml" || die 'secondary conversation views lack Restore'
 ! grep -Fq 'HIDDEN' "$qml" || die 'the unclear Hidden label remains in Chat'
 grep -Fq 'root.contextualActions()' "$qml" || die 'conversation controls are not state-aware'

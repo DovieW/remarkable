@@ -116,10 +116,20 @@ Rectangle {
         for(var i=0;i<sessions.length;i++){
             var item=sessions[i],matches=listMode==="removed"?!!item.hidden:listMode==="archived"?!item.hidden&&!!item.archived:!item.hidden&&!item.archived
             if(!matches)continue
-            if(needle.length&&String(item.title).toLowerCase().indexOf(needle)<0)continue
+            var searchable=[item.title,item.preview,item.agent_name,item.channel].join(" ").toLowerCase()
+            if(needle.length&&searchable.indexOf(needle)<0)continue
             result.push(item)
         }
         return result
+    }
+    function channelLabel(value) {
+        var labels={sms:"SMS",telegram:"Telegram",paperchat:"Chat",web:"Web",voice:"Call"}
+        return labels[String(value).toLowerCase()]||String(value).replace(/[-_]+/g," ")
+    }
+    function sessionMeta(item) {
+        var agent=String(item.agent_name||item.agent_id||"")
+        var channel=channelLabel(item.channel)
+        return agent+(channel.length?"  ·  "+channel:"")+(item.run_status==="working"?"  ·  WORKING":"")
     }
     function lastUserMessage(status) {
         for(var i=messages.length-1;i>=0;i--)if(messages[i].role==="user"&&(!status||messages[i].status===status))return messages[i]
@@ -228,7 +238,7 @@ Rectangle {
             Text{anchors.centerIn:parent;text:"BACK";color:parent.color===ink?"#fff":ink;font.family:"Noto Mono";font.pixelSize:14*unit;font.bold:true}
             MouseArea{id:backTap;anchors.fill:parent;onClicked:root.returnToConversationList()}
         }
-        Text{anchors.left:parent.left;anchors.leftMargin:conversationOpen?150*unit:28*unit;anchors.verticalCenter:parent.verticalCenter;width:parent.width-520*unit;text:conversationOpen?selectedTitle:"Chat";elide:Text.ElideRight;color:ink;font.family:"Noto Serif";font.pixelSize:30*unit;font.weight:Font.DemiBold}
+        Text{anchors.left:parent.left;anchors.leftMargin:conversationOpen?150*unit:28*unit;anchors.verticalCenter:parent.verticalCenter;width:parent.width-520*unit;text:conversationOpen?selectedTitle:"Chats";elide:Text.ElideRight;color:ink;font.family:"Noto Serif";font.pixelSize:30*unit;font.weight:Font.DemiBold}
         Text{anchors.right:exitButton.left;anchors.rightMargin:24*unit;anchors.verticalCenter:parent.verticalCenter;text:(currentSession()&&currentSession().run_status==="working")?"WORKING":statusText.toUpperCase();color:(statusText==="Online"&&(!currentSession()||currentSession().run_status!=="working"))?muted:accent;font.family:"Noto Mono";font.pixelSize:14*unit;font.bold:true}
         Rectangle{id:exitButton;anchors.right:parent.right;anchors.rightMargin:18*unit;anchors.verticalCenter:parent.verticalCenter;width:92*unit;height:44*unit;color:exitTap.pressed?"#fff":ink;border.color:ink;border.width:2*unit;Text{anchors.centerIn:parent;text:"EXIT";color:parent.color===ink?"#fff":ink;font.family:"Noto Mono";font.pixelSize:14*unit;font.bold:true}MouseArea{id:exitTap;anchors.fill:parent;onClicked:endpoint.terminate()}}
     }
@@ -238,11 +248,11 @@ Rectangle {
         Row {
             anchors.centerIn:parent;spacing:10*unit
             Repeater {
-                model:conversationOpen?root.contextualActions():["INBOX","ARCHIVED","REMOVED","SEARCH","NEW"]
+                model:conversationOpen?root.contextualActions():["RECENT","ARCHIVED","REMOVED","SEARCH","NEW"]
                 Rectangle {
                     required property string modelData
                     width:Math.max(145*unit,Math.min(235*unit,(actionBar.width-80*unit)/Math.max(5,parent.children.length)-10*unit));height:50*unit
-                    color:buttonTap.pressed||(!conversationOpen&&modelData.toLowerCase()===listMode)?ink:"#fff";border.color:ink;border.width:2*unit
+                    color:buttonTap.pressed||(!conversationOpen&&((modelData==="RECENT"&&listMode==="inbox")||modelData.toLowerCase()===listMode))?ink:"#fff";border.color:ink;border.width:2*unit
                     opacity:pendingActionId.length&&conversationOpen&&modelData!=="RENAME"?0.48:1
                     Text{anchors.centerIn:parent;text:modelData;color:parent.color===ink?"#fff":ink;font.family:"Noto Mono";font.pixelSize:14*unit;font.bold:true}
                     MouseArea {
@@ -251,7 +261,7 @@ Rectangle {
                             if(conversationOpen)root.activateConversationAction(modelData)
                             else if(modelData==="SEARCH")root.openEditor("search",searchText)
                             else if(modelData==="NEW")root.openEditor("new","")
-                            else{listMode=modelData.toLowerCase();searchText="";ghostBuster.forceClearNow("chat list")}
+                            else{listMode=modelData==="RECENT"?"inbox":modelData.toLowerCase();searchText="";ghostBuster.forceClearNow("chat list")}
                         }
                     }
                 }
@@ -273,14 +283,15 @@ Rectangle {
         anchors.top:resultStrip.visible?resultStrip.bottom:actionBar.bottom;anchors.bottom:keyboardVisible?editorPanel.top:parent.bottom;anchors.left:parent.left;anchors.right:parent.right;clip:true
         model:root.filteredSessions();spacing:0
         delegate:Rectangle {
-            required property var modelData;width:sessionList.width;height:112*unit;color:"#fff";border.color:line;border.width:1
-            Text{anchors.left:parent.left;anchors.leftMargin:34*unit;anchors.top:parent.top;anchors.topMargin:18*unit;width:parent.width-340*unit;text:(modelData.pinned?"●  ":"")+modelData.title;elide:Text.ElideRight;color:ink;font.family:"Noto Sans";font.pixelSize:25*unit;font.weight:modelData.unread?Font.Bold:Font.Normal}
-            Text{anchors.left:parent.left;anchors.leftMargin:34*unit;anchors.bottom:parent.bottom;anchors.bottomMargin:18*unit;text:modelData.channel+"  ·  "+modelData.agent_id+(modelData.run_status==="working"?"  ·  WORKING":"");color:modelData.run_status==="working"?accent:muted;font.family:"Noto Mono";font.pixelSize:15*unit}
+            required property var modelData;width:sessionList.width;height:142*unit;color:"#fff";border.color:line;border.width:1
+            Text{anchors.left:parent.left;anchors.leftMargin:34*unit;anchors.top:parent.top;anchors.topMargin:14*unit;width:parent.width-340*unit;text:(modelData.pinned?"●  ":"")+modelData.title;elide:Text.ElideRight;color:ink;font.family:"Noto Serif";font.pixelSize:25*unit;font.weight:modelData.unread?Font.Bold:Font.DemiBold}
+            Text{anchors.left:parent.left;anchors.leftMargin:34*unit;anchors.top:parent.top;anchors.topMargin:54*unit;width:parent.width-340*unit;text:modelData.preview||"No messages yet";elide:Text.ElideRight;color:modelData.preview?ink:muted;font.family:"Noto Sans";font.pixelSize:18*unit}
+            Text{anchors.left:parent.left;anchors.leftMargin:34*unit;anchors.bottom:parent.bottom;anchors.bottomMargin:14*unit;text:root.sessionMeta(modelData);color:modelData.run_status==="working"?accent:muted;font.family:"Noto Mono";font.pixelSize:14*unit}
             Rectangle{visible:listMode!=="inbox";anchors.right:parent.right;anchors.rightMargin:24*unit;anchors.verticalCenter:parent.verticalCenter;width:150*unit;height:50*unit;color:restoreTap.pressed?ink:"#fff";border.color:ink;border.width:2*unit;Text{anchors.centerIn:parent;text:"RESTORE";color:parent.color===ink?"#fff":ink;font.family:"Noto Mono";font.pixelSize:14*unit;font.bold:true}MouseArea{id:restoreTap;anchors.fill:parent;onClicked:{selectedSession=modelData.session_key;selectedTitle=modelData.title;selectedAgent=modelData.agent_id;endpoint.sendMessage(1,selectedSession);if(listMode==="removed")root.queueAction({id:root.uuid(),kind:"restore",session_key:modelData.session_key,value:true},"Restoring",null);else root.queueAction({id:root.uuid(),kind:"archive",session_key:modelData.session_key,value:false},"Restoring",null)}}}
             Text{visible:listMode==="inbox";anchors.right:parent.right;anchors.rightMargin:28*unit;anchors.verticalCenter:parent.verticalCenter;text:"›";color:ink;font.pixelSize:42*unit}
             MouseArea{anchors.left:parent.left;anchors.right:listMode==="inbox"?parent.right:parent.right;anchors.rightMargin:listMode==="inbox"?0:200*unit;anchors.top:parent.top;anchors.bottom:parent.bottom;onClicked:root.selectSession(modelData)}
         }
-        Text{anchors.centerIn:parent;visible:sessionList.count===0;text:listMode==="removed"?"No removed conversations":listMode==="archived"?"No archived conversations":"No conversations yet";color:muted;font.family:"Noto Serif";font.pixelSize:27*unit}
+        Text{anchors.centerIn:parent;visible:sessionList.count===0;text:listMode==="removed"?"No removed chats":listMode==="archived"?"No archived chats":"No chats yet";color:muted;font.family:"Noto Serif";font.pixelSize:27*unit}
     }
 
     ListView {

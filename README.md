@@ -76,8 +76,9 @@ web terminal to the tablet. Remote launch, screenshots, and injected input are
 blocked while it is open. See [docs/paperterm.md](docs/paperterm.md).
 
 Chat is the native OpenClaw conversation client. It keeps a durable encrypted
-outbox in the existing relay, supports new and existing sessions, and never
-takes over the foreground when a reply arrives. See [Chat](docs/chat.md).
+outbox in the existing relay, shows Chat-managed sessions and explicitly
+adopted OpenClaw sessions, and never takes over the foreground when a reply
+arrives. See [Chat](docs/chat.md).
 
 ## Relay and remote
 

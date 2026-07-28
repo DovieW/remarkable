@@ -6,16 +6,21 @@ stock notebook UI, Paperboard (including Screen), or PaperTerm.
 
 ## Behavior
 
-- Opening Chat shows Inbox, Archived, and Removed views. Archived conversations
+- Opening Chat shows Recent, Archived, and Removed views. Archived conversations
   stay synchronized with OpenClaw; Removed is a reversible tablet-local state.
   Selecting a row opens the full-screen conversation.
 - New chats use a `paperchat:` session key and a selected OpenClaw agent.
-- Existing OpenClaw sessions can be viewed and continued. Continuations use
-  `deliver: false`, so a reply requested from Chat stays in Chat instead of
-  also appearing in Telegram.
-- Imported sessions without an OpenClaw label use a compact form of their first
-  user message as the title, with a channel-and-date fallback. The generic
-  `Conversation` placeholder is not presented as a useful title.
+- The normal list is intentionally managed, not a raw OpenClaw session dump.
+  It contains chats created or continued in Chat plus OpenClaw sessions that
+  were explicitly adopted for Chat. Internal tool, test, explicit-helper,
+  global, unknown, and system sessions never appear.
+- Adopt an existing OpenClaw session by labeling it `[paperchat] Name` or
+  `PaperChat: Name`. The marker is removed from the title shown on the tablet.
+  A continued imported session uses `deliver: false`, so a reply requested
+  from Chat stays in Chat instead of also appearing in Telegram.
+- Each row presents its useful title, latest-message preview, human agent name,
+  and channel. Search covers all four fields instead of exposing technical
+  session keys as the primary navigation model.
 - Replies remain queued while Chat is closed. Posting never launches the app.
 - The private relay cache is bounded to 100 conversations and 500 messages per
   conversation. Titles, bodies, and queued action payloads are AES-256-GCM
@@ -25,9 +30,12 @@ stock notebook UI, Paperboard (including Screen), or PaperTerm.
   prompt. Retry is always an explicit user action.
 - Assistant streaming and final updates reuse one deterministic message ID, so
   a final response replaces its streaming row instead of becoming a duplicate.
-- Changed imported transcripts are reconciled authoritatively. Exact adjacent
-  duplicate assistant records are collapsed, and the relay replaces that
-  session's cached import atomically so historical duplicates are removed too.
+- Complete bridge inventories are generation-ordered and reconciled
+  authoritatively. An imported session that is no longer in the managed
+  inventory is removed from the encrypted cache. Chat-owned rows and any row
+  with queued or processing work are preserved. Stale inventories cannot
+  resurrect deleted rows. Exact adjacent duplicate assistant records are
+  collapsed, and the relay replaces a changed imported transcript atomically.
 - Back always returns from a conversation to Chat's own conversation list.
   Exit is the only control that returns to AppLoad.
 - Search, pin, and Remove are local. Rename and archive are applied to OpenClaw.
@@ -60,6 +68,13 @@ session keys created or adopted by Chat, allowing inventory refreshes to avoid
 re-importing those sessions as duplicate history. Override the location with
 `PAPERCHAT_STATE_PATH` only when the service account needs a different private
 state directory.
+
+`PAPERCHAT_IMPORT_MODE` defaults to `managed`. Set it to `all` only for a
+temporary diagnostic migration that deliberately exposes every otherwise
+eligible OpenClaw session. `all` is the legacy behavior and is not recommended
+for the tablet UI. Returning to `managed` causes the next complete inventory to
+prune those legacy imported rows from the relay cache; it does not delete the
+underlying OpenClaw sessions.
 
 ## Build and deploy
 
@@ -100,6 +115,7 @@ print it.
 PAPERCHAT_RELAY_URL=https://relay.example.invalid
 PAPERCHAT_RELAY_TOKEN=replace-with-scoped-client-token
 PAPERCHAT_DEVICE_ID=example-device
+# PAPERCHAT_IMPORT_MODE=managed
 ```
 
 The relay client token needs only `chat:bridge:read` and `chat:bridge:write`.
@@ -114,10 +130,12 @@ If the bridge is restarted while an action is processing, the relay marks that
 action failed after its lease expires. It is not automatically replayed. The
 owner can inspect the failure in Chat and choose Retry or Regenerate.
 
-Removing one damaged test conversation is a maintenance operation, not a
-tablet feature. Back up both the relay database and the corresponding OpenClaw
-session first. Then delete the OpenClaw session and call the relay's
-loopback-only, bearer-authenticated admin endpoint:
+Normal cleanup is automatic: a complete managed inventory removes stale
+imported cache rows without touching OpenClaw. Removing one damaged Chat-owned
+conversation remains a maintenance operation, not a tablet feature. Back up
+both the relay database and the corresponding OpenClaw session first. Then
+delete the OpenClaw session and call the relay's loopback-only,
+bearer-authenticated admin endpoint:
 
 ```text
 DELETE /admin/devices/{device}/chat/sessions/{url-encoded-session-key}

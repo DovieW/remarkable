@@ -177,6 +177,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS chat_sessions (
         device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
         session_key TEXT NOT NULL, agent_id TEXT NOT NULL, channel TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'openclaw',
         title_enc TEXT NOT NULL, updated_at TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0,
         pinned INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0,
         unread INTEGER NOT NULL DEFAULT 0, run_status TEXT NOT NULL DEFAULT 'idle', run_id TEXT,
@@ -200,7 +201,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS chat_actions_pending ON chat_actions(device_id, status, created_at);
       CREATE TABLE IF NOT EXISTS chat_bridge_state (
         device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
-        last_seen_at TEXT, last_error TEXT
+        last_seen_at TEXT, last_error TEXT, inventory_generation TEXT
       );
     `);
     this.db.prepare("INSERT OR IGNORE INTO schema_migrations(version, name) VALUES (6, 'encrypted-paperchat')").run();
@@ -208,6 +209,14 @@ export class Store {
     if (!chatActionColumns.some((column) => column.name === "worker_id")) this.db.exec("ALTER TABLE chat_actions ADD COLUMN worker_id TEXT");
     if (!chatActionColumns.some((column) => column.name === "lease_expires_at")) this.db.exec("ALTER TABLE chat_actions ADD COLUMN lease_expires_at TEXT");
     this.db.prepare("INSERT OR IGNORE INTO schema_migrations(version, name) VALUES (7, 'paperchat-action-leases')").run();
+    const chatSessionColumns = this.db.prepare("PRAGMA table_info(chat_sessions)").all() as Array<{ name: string }>;
+    if (!chatSessionColumns.some((column) => column.name === "source")) {
+      this.db.exec("ALTER TABLE chat_sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'openclaw'");
+      this.db.prepare("UPDATE chat_sessions SET source='paperchat' WHERE session_key LIKE 'paperchat:%' OR session_key LIKE '%:paperchat:%'").run();
+    }
+    const chatBridgeColumns = this.db.prepare("PRAGMA table_info(chat_bridge_state)").all() as Array<{ name: string }>;
+    if (!chatBridgeColumns.some((column) => column.name === "inventory_generation")) this.db.exec("ALTER TABLE chat_bridge_state ADD COLUMN inventory_generation TEXT");
+    this.db.prepare("INSERT OR IGNORE INTO schema_migrations(version, name) VALUES (8, 'paperchat-authoritative-inventory')").run();
   }
 
   createDevice(id: string, tokenHash: string): void {
@@ -676,15 +685,34 @@ export class Store {
   syncChat(deviceId: string, input: ChatBridgeSync): void {
     const now = new Date().toISOString();
     this.transaction(() => {
-      for (const agent of input.agents) this.db.prepare(`INSERT INTO chat_agents(device_id,id,name_enc,updated_at) VALUES(?,?,?,?)
+      const currentBridge = this.db.prepare("SELECT inventory_generation FROM chat_bridge_state WHERE device_id=?")
+        .get(deviceId) as { inventory_generation: string | null } | undefined;
+      const applyInventory = !input.inventory_complete || !input.inventory_generation ||
+        !currentBridge?.inventory_generation || input.inventory_generation > currentBridge.inventory_generation;
+      for (const agent of applyInventory ? input.agents : []) this.db.prepare(`INSERT INTO chat_agents(device_id,id,name_enc,updated_at) VALUES(?,?,?,?)
         ON CONFLICT(device_id,id) DO UPDATE SET name_enc=excluded.name_enc,updated_at=excluded.updated_at`)
         .run(deviceId, agent.id, encryptSecret(agent.name, this.masterKey), now);
-      for (const session of input.sessions) this.db.prepare(`INSERT INTO chat_sessions(device_id,session_key,agent_id,channel,title_enc,updated_at,archived,run_status,run_id)
-        VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(device_id,session_key) DO UPDATE SET agent_id=excluded.agent_id,channel=excluded.channel,
-        title_enc=excluded.title_enc,updated_at=excluded.updated_at,archived=excluded.archived,run_status=excluded.run_status,run_id=excluded.run_id`)
-        .run(deviceId, session.session_key, session.agent_id, session.channel, encryptSecret(session.title, this.masterKey), session.updated_at, session.archived ? 1 : 0, session.run_status, session.run_id);
-      for (const sessionKey of input.replace_session_messages) this.db.prepare("DELETE FROM chat_messages WHERE device_id=? AND session_key=?").run(deviceId, sessionKey);
-      for (const message of input.messages) this.db.prepare(`INSERT INTO chat_messages(device_id,id,session_key,role,status,body_enc,asset_id,run_id,created_at,updated_at)
+      for (const session of applyInventory ? input.sessions : []) this.db.prepare(`INSERT INTO chat_sessions(device_id,session_key,agent_id,channel,source,title_enc,updated_at,archived,run_status,run_id)
+        VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(device_id,session_key) DO UPDATE SET agent_id=excluded.agent_id,channel=excluded.channel,
+        source=excluded.source,title_enc=CASE WHEN ? THEN chat_sessions.title_enc ELSE excluded.title_enc END,
+        updated_at=excluded.updated_at,archived=excluded.archived,run_status=excluded.run_status,run_id=excluded.run_id`)
+        .run(deviceId, session.session_key, session.agent_id, session.channel, session.source, encryptSecret(session.title, this.masterKey), session.updated_at, session.archived ? 1 : 0, session.run_status, session.run_id, session.preserve_title ? 1 : 0);
+      if (applyInventory && input.inventory_complete && input.inventory_generation) {
+        const present = new Set(input.sessions.map((session) => session.session_key));
+        const protectedSessions = new Set<string>();
+        const actions = this.db.prepare("SELECT payload_enc FROM chat_actions WHERE device_id=? AND status IN ('queued','processing')")
+          .all(deviceId) as Array<{ payload_enc: string }>;
+        for (const row of actions) protectedSessions.add((JSON.parse(decryptSecret(row.payload_enc, this.masterKey)) as ChatAction).session_key);
+        const imported = this.db.prepare("SELECT session_key FROM chat_sessions WHERE device_id=? AND source='openclaw'")
+          .all(deviceId) as Array<{ session_key: string }>;
+        for (const row of imported) {
+          if (!present.has(row.session_key) && !protectedSessions.has(row.session_key)) {
+            this.db.prepare("DELETE FROM chat_sessions WHERE device_id=? AND session_key=?").run(deviceId, row.session_key);
+          }
+        }
+      }
+      for (const sessionKey of applyInventory ? input.replace_session_messages : []) this.db.prepare("DELETE FROM chat_messages WHERE device_id=? AND session_key=?").run(deviceId, sessionKey);
+      for (const message of applyInventory ? input.messages : []) this.db.prepare(`INSERT INTO chat_messages(device_id,id,session_key,role,status,body_enc,asset_id,run_id,created_at,updated_at)
         VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(device_id,id) DO UPDATE SET status=excluded.status,body_enc=excluded.body_enc,
         asset_id=excluded.asset_id,run_id=excluded.run_id,updated_at=excluded.updated_at`)
         .run(deviceId, message.id, message.session_key, message.role, message.status, encryptSecret(message.body, this.masterKey), message.asset_id, message.run_id, message.created_at, now);
@@ -698,20 +726,38 @@ export class Store {
             .run(receipt.status === "completed" ? "complete" : "failed", now, deviceId, action.message_id);
         }
       }
-      this.db.prepare(`INSERT INTO chat_bridge_state(device_id,last_seen_at,last_error) VALUES(?,?,?)
-        ON CONFLICT(device_id) DO UPDATE SET last_seen_at=excluded.last_seen_at,last_error=excluded.last_error`).run(deviceId, now, input.error);
-      for (const session of input.sessions) this.db.prepare(`DELETE FROM chat_messages WHERE rowid IN (SELECT rowid FROM chat_messages WHERE device_id=? AND session_key=? ORDER BY created_at DESC LIMIT -1 OFFSET 500)`).run(deviceId, session.session_key);
-      this.db.prepare(`DELETE FROM chat_sessions WHERE rowid IN (SELECT rowid FROM chat_sessions WHERE device_id=? AND pinned=0 ORDER BY updated_at DESC LIMIT -1 OFFSET 100)`).run(deviceId);
+      this.db.prepare(`INSERT INTO chat_bridge_state(device_id,last_seen_at,last_error,inventory_generation) VALUES(?,?,?,?)
+        ON CONFLICT(device_id) DO UPDATE SET last_seen_at=excluded.last_seen_at,last_error=excluded.last_error,
+        inventory_generation=CASE WHEN excluded.inventory_generation IS NULL THEN chat_bridge_state.inventory_generation ELSE excluded.inventory_generation END`)
+        .run(deviceId, now, input.error, applyInventory && input.inventory_complete ? input.inventory_generation : null);
+      for (const session of applyInventory ? input.sessions : []) this.db.prepare(`DELETE FROM chat_messages WHERE rowid IN (SELECT rowid FROM chat_messages WHERE device_id=? AND session_key=? ORDER BY created_at DESC LIMIT -1 OFFSET 500)`).run(deviceId, session.session_key);
+      const pendingSessions = new Set<string>();
+      const pendingActions = this.db.prepare("SELECT payload_enc FROM chat_actions WHERE device_id=? AND status IN ('queued','processing')")
+        .all(deviceId) as Array<{ payload_enc: string }>;
+      for (const row of pendingActions) pendingSessions.add((JSON.parse(decryptSecret(row.payload_enc, this.masterKey)) as ChatAction).session_key);
+      const overflow = this.db.prepare("SELECT session_key FROM chat_sessions WHERE device_id=? AND pinned=0 ORDER BY updated_at DESC LIMIT -1 OFFSET 100")
+        .all(deviceId) as Array<{ session_key: string }>;
+      for (const row of overflow) if (!pendingSessions.has(row.session_key)) {
+        this.db.prepare("DELETE FROM chat_sessions WHERE device_id=? AND session_key=?").run(deviceId, row.session_key);
+      }
       this.advanceChatCursor(deviceId);
     });
   }
 
   chatSnapshot(deviceId: string, sessionKey?: string): Record<string, unknown> {
     const agents = (this.db.prepare("SELECT id,name_enc FROM chat_agents WHERE device_id=? ORDER BY id").all(deviceId) as Array<{id:string;name_enc:string}>).map((row) => ({ id: row.id, name: decryptSecret(row.name_enc, this.masterKey) }));
-    const sessions = (this.db.prepare("SELECT * FROM chat_sessions WHERE device_id=? ORDER BY pinned DESC,updated_at DESC LIMIT 100").all(deviceId) as Array<Record<string, unknown>>).map((row) => ({
-      session_key: row.session_key, agent_id: row.agent_id, channel: row.channel, title: decryptSecret(String(row.title_enc), this.masterKey), updated_at: row.updated_at,
-      archived: Boolean(row.archived), pinned: Boolean(row.pinned), hidden: Boolean(row.hidden), unread: Number(row.unread), run_status: row.run_status, run_id: row.run_id,
-    }));
+    const agentNames = new Map(agents.map((agent) => [agent.id, agent.name]));
+    const sessions = (this.db.prepare("SELECT * FROM chat_sessions WHERE device_id=? ORDER BY pinned DESC,updated_at DESC LIMIT 100").all(deviceId) as Array<Record<string, unknown>>).map((row) => {
+      const preview = this.db.prepare("SELECT role,body_enc,created_at FROM chat_messages WHERE device_id=? AND session_key=? ORDER BY created_at DESC LIMIT 1")
+        .get(deviceId, String(row.session_key)) as { role: string; body_enc: string; created_at: string } | undefined;
+      return {
+        session_key: row.session_key, agent_id: row.agent_id, agent_name: agentNames.get(String(row.agent_id)) ?? row.agent_id,
+        channel: row.channel, source: row.source, title: decryptSecret(String(row.title_enc), this.masterKey), updated_at: row.updated_at,
+        preview: preview ? decryptSecret(preview.body_enc, this.masterKey).replace(/\s+/g, " ").trim().slice(0, 180) : "",
+        preview_role: preview?.role ?? null, last_message_at: preview?.created_at ?? null,
+        archived: Boolean(row.archived), pinned: Boolean(row.pinned), hidden: Boolean(row.hidden), unread: Number(row.unread), run_status: row.run_status, run_id: row.run_id,
+      };
+    });
     const selected = sessionKey ?? String((sessions.find((item) => !item.hidden) as Record<string, unknown> | undefined)?.session_key ?? "");
     const messages = selected ? (this.db.prepare("SELECT * FROM chat_messages WHERE device_id=? AND session_key=? ORDER BY created_at LIMIT 500").all(deviceId, selected) as Array<Record<string, unknown>>).map((row) => ({
       id: row.id, session_key: row.session_key, role: row.role, status: row.status, body: decryptSecret(String(row.body_enc), this.masterKey), asset_id: row.asset_id,

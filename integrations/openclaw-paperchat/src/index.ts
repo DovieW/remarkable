@@ -8,6 +8,7 @@ type Receipt = { id:string; status:"completed"|"failed"; detail:string };
 type Logger = { info:(message:string)=>void; warn:(message:string)=>void; error:(message:string)=>void };
 type Api = { config:any; runtime:any; registerService:(service:any)=>void; logger:Logger };
 type BridgeState = { version:1; owned_sessions:Record<string,string> };
+type ImportMode = "managed"|"all";
 
 let controller:AbortController|undefined;
 const activeRuns=new Map<string,AbortController>();
@@ -28,6 +29,12 @@ function configuration(){
   const statePath=process.env.PAPERCHAT_STATE_PATH||join(homedir(),".openclaw","paperchat-bridge-state.json");
   if(!relay?.startsWith("https://")||!device||!token)throw new Error("PaperChat bridge environment is incomplete");
   return{relay,device,token,statePath};
+}
+
+function paperChatImportMode():ImportMode{
+  const value=String(process.env.PAPERCHAT_IMPORT_MODE||"managed").trim().toLowerCase();
+  if(value!=="managed"&&value!=="all")throw new Error("PAPERCHAT_IMPORT_MODE must be managed or all");
+  return value;
 }
 
 async function relay(path:string,init:RequestInit={}){
@@ -100,6 +107,33 @@ function agentIds(api:Api){
   return[...new Set(["main",...rows.map((row:any)=>String(row.id||"")).filter(Boolean)])];
 }
 
+function agentNames(api:Api){
+  const rows=Array.isArray(api.config?.agents?.list)?api.config.agents.list:[];
+  const names=new Map<string,string>([["main","Main"]]);
+  for(const row of rows){
+    const id=String(row?.id||"").trim();
+    if(!id)continue;
+    names.set(id,String(row?.name||row?.displayName||id).trim()||id);
+  }
+  return names;
+}
+
+function paperChatMarker(entry:any){
+  const raw=String(entry?.label||entry?.displayName||"").trim();
+  const match=raw.match(/^(?:\[paperchat\]|paperchat\s*:)\s*(.*)$/i);
+  return match?{title:match[1].trim(),raw}:null;
+}
+
+function isPaperChatKey(key:string){
+  return key.startsWith("paperchat:")||key.includes(":paperchat:");
+}
+
+function shouldImportSession(key:string,entry:any,owned:Map<string,string>,mode:ImportMode){
+  if([":global:",":unknown:",":system:",":explicit:"].some((part)=>key.includes(part)))return false;
+  if(mode==="all")return true;
+  return owned.has(key)||isPaperChatKey(key)||paperChatMarker(entry)!==null;
+}
+
 function entries(api:Api){
   const seen=new Map<string,{agentId:string;entry:any}>();
   for(const agentId of agentIds(api))for(const row of api.runtime.agent.session.listSessionEntries({agentId})??[]){
@@ -108,8 +142,8 @@ function entries(api:Api){
   return seen;
 }
 
-async function inventory(api:Api,owned:Map<string,string>=ownedSessions){
-  const selected=[...entries(api)].filter(([key])=>![":global:",":unknown:",":system:"].some((part)=>key.includes(part)))
+async function inventory(api:Api,owned:Map<string,string>=ownedSessions,mode:ImportMode=paperChatImportMode()){
+  const selected=[...entries(api)].filter(([key,{entry}])=>shouldImportSession(key,entry,owned,mode))
     .sort((left,right)=>Number(right[1].entry?.updatedAt||0)-Number(left[1].entry?.updatedAt||0)).slice(0,100);
   const messages:any[]=[];
   const replaceSessionMessages:string[]=[];
@@ -123,11 +157,16 @@ async function inventory(api:Api,owned:Map<string,string>=ownedSessions){
   }
   const sessions=selected.map(([key,{agentId,entry}])=>{
     const channel=String(entry.lastChannel||entry.origin?.surface||entry.origin?.provider||"web");
-    const explicit=String(entry.label||entry.displayName||"").trim();
-    const title=explicit&&explicit.toLowerCase()!=="conversation"?explicit:derivedTitles.get(key)||derivedTitle([],channel,entry.updatedAt);
-    return{session_key:key,agent_id:agentId,channel,title,updated_at:new Date(entry.updatedAt||Date.now()).toISOString(),archived:Boolean(entry.archivedAt),run_status:activeRuns.has(key)?"working":"idle",run_id:null};
+    const marker=paperChatMarker(entry);
+    const explicit=String(marker?.title||entry.label||entry.displayName||"").trim();
+    const usefulExplicit=explicit&&explicit.toLowerCase()!=="conversation";
+    const source=owned.has(key)||isPaperChatKey(key)?"paperchat":"openclaw";
+    const preserveTitle=source==="paperchat"&&!usefulExplicit;
+    const title=usefulExplicit?explicit:derivedTitles.get(key)||derivedTitle([],channel,entry.updatedAt);
+    return{session_key:key,agent_id:agentId,channel,title,source,preserve_title:preserveTitle,updated_at:new Date(entry.updatedAt||Date.now()).toISOString(),archived:Boolean(entry.archivedAt),run_status:activeRuns.has(key)?"working":"idle",run_id:null};
   });
-  return{agents:agentIds(api).map((id)=>({id,name:id})),sessions,messages,replace_session_messages:replaceSessionMessages};
+  const names=agentNames(api);
+  return{inventory_complete:true,inventory_generation:new Date().toISOString(),agents:agentIds(api).map((id)=>({id,name:names.get(id)||id})),sessions,messages,replace_session_messages:replaceSessionMessages};
 }
 
 async function sync(payload:Record<string,unknown>,signal?:AbortSignal){
@@ -194,7 +233,7 @@ function startAction(api:Api,action:Action,logger:Logger){
 }
 
 async function flushSync(api:Api,inventoryDue:boolean,signal:AbortSignal){
-  const base=inventoryDue?await inventory(api):{agents:[],sessions:[],messages:[],replace_session_messages:[]};
+  const base=inventoryDue?await inventory(api):{inventory_complete:false,inventory_generation:null,agents:[],sessions:[],messages:[],replace_session_messages:[]};
   const done=[...receipts.values()];
   if(!inventoryDue&&!done.length)return;
   await sync({...base,receipts:done,error:null},signal);
@@ -214,5 +253,5 @@ async function run(api:Api,logger:Logger,signal:AbortSignal){
   }
 }
 
-export const __testing={inventory,textContent,stableId,derivedTitle,history};
+export const __testing={inventory,textContent,stableId,derivedTitle,history,shouldImportSession,paperChatMarker};
 export default{id:"paperchat",name:"Paperboard Chat",description:"Private Paper Pure chat bridge",register(api:Api){api.registerService({id:"paperchat-bridge",start:async()=>{controller=new AbortController();await loadState();api.logger.info("paperchat bridge starting");void run(api,api.logger,controller.signal);},stop:async()=>{controller?.abort();for(const run of activeRuns.values())run.abort();await Promise.allSettled(jobs.values());controller=undefined;}});}};

@@ -97,6 +97,62 @@ test("Chat session cleanup is admin-only and removes its encrypted cache and act
   assert.equal(current.store.db.prepare("SELECT count(*) AS count FROM chat_actions WHERE device_id=?").get("pure-one").count, 0);
 });
 
+test("authoritative Chat inventory prunes stale imports but preserves Chat-owned and pending sessions", async (context) => {
+  const current = fixture();
+  context.after(async () => { await current.adminApp.close(); await current.app.close(); rmSync(current.root, { recursive: true, force: true }); });
+  const credentials = await provision(current.adminApp, current.config.adminToken);
+  const clientHeaders = { authorization: `Bearer ${credentials.clientToken}` };
+  const deviceHeaders = { authorization: `Bearer ${credentials.deviceToken}` };
+  const imported = "agent:main:sms:stale-import";
+  const pending = "agent:main:sms:pending-import";
+  const local = "paperchat:local-authoritative";
+  const first = "2026-07-27T12:00:00.000Z";
+  const second = "2026-07-27T12:00:15.000Z";
+
+  const initial = await current.app.inject({
+    method: "POST", url: "/v2/integrations/openclaw/pure-one/chat/sync", headers: clientHeaders,
+    payload: {
+      inventory_complete: true, inventory_generation: first,
+      sessions: [
+        { session_key: imported, agent_id: "main", channel: "sms", source: "openclaw", title: "Stale", updated_at: first },
+        { session_key: pending, agent_id: "main", channel: "sms", source: "openclaw", title: "Pending", updated_at: first },
+        { session_key: local, agent_id: "main", channel: "paperchat", source: "paperchat", title: "Local title", updated_at: first },
+      ],
+    },
+  });
+  assert.equal(initial.statusCode, 202);
+  await current.app.inject({
+    method: "POST", url: "/v2/device/pure-one/chat/actions", headers: deviceHeaders,
+    payload: { id: "24339a16-4a3f-48c7-bd50-9c92c42474c8", kind: "send", session_key: pending, message_id: "136758c5-48d9-4500-a6d2-4dfed64514e9", text: "Keep this queued" },
+  });
+
+  const reconciled = await current.app.inject({
+    method: "POST", url: "/v2/integrations/openclaw/pure-one/chat/sync", headers: clientHeaders,
+    payload: {
+      inventory_complete: true, inventory_generation: second,
+      sessions: [
+        { session_key: local, agent_id: "main", channel: "paperchat", source: "paperchat", preserve_title: true, title: "Fallback", updated_at: second },
+      ],
+    },
+  });
+  assert.equal(reconciled.statusCode, 202);
+  const sessions = (await current.app.inject({ method: "GET", url: "/v2/device/pure-one/chat/poll?cursor=0&wait=0", headers: deviceHeaders })).json().sessions;
+  assert.deepEqual(sessions.map((session: { session_key: string }) => session.session_key).sort(), [local, pending].sort());
+  assert.equal(sessions.find((session: { session_key: string }) => session.session_key === local).title, "Local title");
+  assert.equal(current.store.db.prepare("SELECT count(*) AS count FROM chat_sessions WHERE device_id=? AND session_key=?").get("pure-one", imported).count, 0);
+
+  const staleReplay = await current.app.inject({
+    method: "POST", url: "/v2/integrations/openclaw/pure-one/chat/sync", headers: clientHeaders,
+    payload: {
+      inventory_complete: true, inventory_generation: first,
+      sessions: [{ session_key: imported, agent_id: "main", channel: "sms", source: "openclaw", title: "Returned stale", updated_at: first }],
+    },
+  });
+  assert.equal(staleReplay.statusCode, 202);
+  assert.equal(current.store.db.prepare("SELECT count(*) AS count FROM chat_sessions WHERE device_id=? AND session_key=?").get("pure-one", imported).count, 0);
+  assert.equal((current.store.db.prepare("SELECT inventory_generation FROM chat_bridge_state WHERE device_id=?").get("pure-one") as { inventory_generation: string }).inventory_generation, second);
+});
+
 test("tablet bridge is scope protected and validates installed-app control responses", async (context) => {
   const root = mkdtempSync(join(tmpdir(), "paperboard-bridge-"));
   const bridge = join(root, "bridge.sh");
