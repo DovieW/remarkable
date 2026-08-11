@@ -38,6 +38,7 @@ ps | grep -F 'backend/entry /tmp/paperboard.sock' | grep -v grep >/dev/null && f
 ps | grep -F 'backend/entry /tmp/canvas.sock' | grep -v grep >/dev/null && foreground=canvas
 ps | grep -F 'backend/entry /tmp/paperterm.sock' | grep -v grep >/dev/null && foreground=paperterm
 ps | grep -F 'backend/entry /tmp/chat.sock' | grep -v grep >/dev/null && foreground=chat
+ps | grep -F 'backend/entry /tmp/inkling.sock' | grep -v grep >/dev/null && foreground=inkling
 locked=unknown
 printf '{"platform":"%s","architecture":"%s","foreground":"%s","lock_state":"%s","screenshot":%s,"input_helper":%s}\n' \
   "$platform" "$architecture" "$foreground" "$locked" \

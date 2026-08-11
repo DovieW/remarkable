@@ -22,8 +22,9 @@ Device:
   autostart status|install|...    Manage guarded Xovi startup after reboot
 
 Applications:
-  build paperboard|paperterm|chat|all  Build tablet application bundles
-  deploy paperboard|paperterm|chat     Back up and transactionally deploy one app
+  build paperboard|paperterm|chat|inkling|all  Build tablet application bundles
+  deploy paperboard|paperterm|chat|inkling     Back up and transactionally deploy one app
+  inkling configure|rollback|remove   Manage Inkling after an explicit deployment
   package [options]               Create checksummed runtime archives
 
 Repository:
@@ -60,7 +61,8 @@ case "$command_name" in
       paperboard) exec "$ROOT/scripts/build-paperboard.sh" "$@" ;;
       paperterm) exec "$ROOT/scripts/build-paperterm.sh" "$@" ;;
       chat) exec "$ROOT/scripts/build-chat.sh" "$@" ;;
-      all) "$ROOT/scripts/build-paperboard.sh" "$@"; "$ROOT/scripts/build-paperterm.sh" "$@"; exec "$ROOT/scripts/build-chat.sh" "$@" ;;
+      inkling) exec "$ROOT/scripts/build-inkling.sh" "$@" ;;
+      all) "$ROOT/scripts/build-paperboard.sh" "$@"; "$ROOT/scripts/build-paperterm.sh" "$@"; "$ROOT/scripts/build-chat.sh" "$@"; exec "$ROOT/scripts/build-inkling.sh" "$@" ;;
       *) printf 'remarkable: unknown build target: %s\n' "$target" >&2; exit 2 ;;
     esac
     ;;
@@ -70,7 +72,17 @@ case "$command_name" in
       paperboard) exec "$ROOT/scripts/deploy-paperboard.sh" "$@" ;;
       paperterm) exec "$ROOT/scripts/deploy-paperterm.sh" "$@" ;;
       chat) exec "$ROOT/scripts/deploy-chat.sh" "$@" ;;
-      *) printf 'remarkable: deploy one app at a time: paperboard, paperterm, or chat\n' >&2; exit 2 ;;
+      inkling) exec "$ROOT/scripts/deploy-inkling.sh" "$@" ;;
+      *) printf 'remarkable: deploy one app at a time: paperboard, paperterm, chat, or inkling\n' >&2; exit 2 ;;
+    esac
+    ;;
+  inkling)
+    target="${1:-}"; [[ -n "$target" ]] || { usage >&2; exit 2; }; shift
+    case "$target" in
+      configure) exec "$ROOT/scripts/configure-inkling.sh" "$@" ;;
+      rollback) exec "$ROOT/scripts/rollback-inkling.sh" "$@" ;;
+      remove) exec "$ROOT/scripts/remove-inkling.sh" "$@" ;;
+      *) printf 'remarkable: inkling target must be configure, rollback, or remove\n' >&2; exit 2 ;;
     esac
     ;;
   package) exec "$ROOT/scripts/package-tablet-apps.sh" "$@" ;;

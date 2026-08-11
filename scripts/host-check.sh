@@ -33,6 +33,7 @@ for (const path of [
   "src/paperboard/packaging/manifest.json",
   "src/paperterm/packaging/manifest.json",
   "src/chat/packaging/manifest.json",
+  "src/inkling/packaging/manifest.json",
 ]) JSON.parse(fs.readFileSync(path, "utf8"));
 const compatibility = JSON.parse(fs.readFileSync("config/compatibility.json", "utf8"));
 if (!compatibility.approved_os || !Object.keys(compatibility.approved_os).length) {
@@ -55,6 +56,7 @@ for (const path of [
   "src/paperboard/packaging/icon.svg",
   "src/paperterm/packaging/icon.svg",
   "src/chat/packaging/icon.svg",
+  "src/inkling/packaging/icon.svg",
 ]) {
   const svg = fs.readFileSync(path, "utf8");
   if (!svg.includes('<svg') || !svg.includes('viewBox="0 0 100 100"')) {
@@ -79,10 +81,13 @@ fi
 grep -Fq 'restart-appload-runtime.sh' scripts/deploy-paperboard.sh
 grep -Fq 'restart-appload-runtime.sh' scripts/deploy-paperterm.sh
 grep -Fq 'restart-appload-runtime.sh' scripts/deploy-chat.sh
+grep -Fq 'restart-appload-runtime.sh' scripts/deploy-inkling.sh
 grep -Fq 'verify-appload-runtime.sh' scripts/deployment-summary.sh
 grep -Fq "backend/entry /tmp/chat.sock" scripts/tablet-companion.sh
+grep -Fq "backend/entry /tmp/inkling.sock" scripts/tablet-companion.sh
 grep -Fq "backend/entry /tmp/chat.sock" scripts/install-paperboard-tablet-control.sh
-grep -Fq 'for socket in paperboard canvas paperterm chat reMarkdown' scripts/install-paperboard-tablet-control.sh
+grep -Fq "backend/entry /tmp/inkling.sock" scripts/install-paperboard-tablet-control.sh
+grep -Fq 'for socket in paperboard canvas paperterm chat inkling reMarkdown' scripts/install-paperboard-tablet-control.sh
 grep -Fq 'external.manifest.json' scripts/install-paperboard-tablet-control.sh
 grep -Fq 'manifest_id' scripts/install-paperboard-tablet-control.sh
 grep -Fq '/home/root/xovi/scripts/post-start/50-paperboard-private-ssh.sh' \
@@ -102,6 +107,7 @@ if rg -F '/etc/systemd/system' scripts/install-paperboard-tailscale-service.sh \
   exit 1
 fi
 scripts/scan-repository.sh
+scripts/test-inkling.sh
 git diff --check
 
 printf 'Host-only checks passed. No device or deployment endpoint was contacted.\n'

@@ -89,6 +89,12 @@ outbox in the existing relay, shows Chat-managed sessions and explicitly
 adopted OpenClaw sessions, and never takes over the foreground when a reply
 arrives. See [Chat](docs/chat.md).
 
+Inkling is a handwriting-first OpenAI conversation: pause for five seconds to
+send the current page, then see only the newest short text response. Its full
+design, privacy model, build, and lifecycle are in [Inkling](docs/inkling.md).
+It is implemented in the repository but has not yet been deployed or accepted
+on physical hardware.
+
 ## Relay and remote
 
 The relay supports native Paperboard clients, TRMNL Hosted BYOD, and self-hosted
@@ -151,6 +157,7 @@ Key guides:
 - [Paperboard](docs/paperboard.md)
 - [PaperTerm](docs/paperterm.md)
 - [Chat](docs/chat.md)
+- [Inkling](docs/inkling.md)
 - [Relay](docs/relay.md)
 - [Agent tools](docs/agent-tools.md)
 - [Remote](docs/remote.md)

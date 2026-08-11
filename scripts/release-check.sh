@@ -27,6 +27,8 @@ node -e 'const fs=require("fs"); const b=fs.readFileSync(process.argv[1]); if (b
   build/paperboard-tatsu/icon.png
 scripts/test-paperterm.sh
 scripts/test-chat.sh
+scripts/build-inkling.sh --clean
+scripts/test-inkling.sh
 scripts/package-tablet-apps.sh --version release-check --skip-build
 first_package_hashes="$(sha256sum build/releases/release-check/*.tar.gz)"
 scripts/package-tablet-apps.sh --version release-check --skip-build >/dev/null
@@ -36,4 +38,4 @@ second_package_hashes="$(sha256sum build/releases/release-check/*.tar.gz)"
   exit 1
 }
 
-echo 'Paperboard, PaperTerm, and Chat release checks passed.'
+echo 'Paperboard, PaperTerm, Chat, and Inkling release checks passed.'

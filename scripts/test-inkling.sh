@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+readonly ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+qml="$ROOT/src/inkling/qml/Main.qml"
+backend="$ROOT/src/inkling/backend/inkling-backend.c"
+prompt="$ROOT/src/inkling/prompt.txt"
+manifest="$ROOT/src/inkling/packaging/manifest.json"
+
+die() { printf 'test-inkling.sh: %s\n' "$*" >&2; exit 1; }
+grep -Fq 'interval: 5000' "$qml" || die 'five-second inactivity timer is missing'
+grep -Fq 'model: ["PEN", "ERASER", clearArmed ? "CLEAR?" : "CLEAR"]' "$qml" || die 'required canvas controls are missing'
+! grep -Fq '"SEND"' "$qml" || die 'Inkling must not expose a Send button'
+grep -Fq 'replyOnRight = !replyOnRight' "$qml" || die 'reply-panel placement toggle is missing'
+grep -Fq 'lastSubmittedRevision' "$qml" || die 'unchanged-page suppression is missing'
+grep -Fq 'points.length < 1000' "$qml" || die 'per-stroke state bound is missing'
+grep -Fq 'rows.length >= 256' "$qml" || die 'page state bound is missing'
+grep -Fq '#define MODEL "gpt-5.6-luna"' "$backend" || die 'model is not pinned to GPT-5.6 Luna'
+grep -Fq 'json_object_new_string("low")' "$backend" || die 'low reasoning effort is missing'
+grep -Fq 'json_object_new_string("fast")' "$backend" || die 'Fast service tier is missing'
+grep -Fq 'json_object_new_string("original")' "$backend" || die 'original image detail is missing'
+grep -Fq 'forget_everything' "$prompt" || die 'forgetting contract is missing from the prompt'
+grep -Fq '<SILENCE>' "$prompt" || die 'model-selected silence is missing from the prompt'
+grep -Fq 'Never name, enumerate, explain, confirm, quote, or list your tools' "$prompt" || die 'tool secrecy instruction is missing'
+grep -Fq 'delete_stored_conversations' "$backend" || die 'verified conversation purge path is missing'
+node -e 'const m=require(process.argv[1]);if(m.id!=="inkling"||m.entry!=="/qml/Main.qml"||m.loadsBackend!==true)process.exit(1)' "$manifest" \
+  || die 'AppLoad manifest contract is invalid'
+printf 'Inkling source checks passed.\n'

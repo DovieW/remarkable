@@ -13,7 +13,7 @@ usage() {
   cat <<'EOF'
 Verify one installed tablet app and print a non-sensitive deployment report.
 
-Usage: deployment-summary.sh --app paperboard|paperterm|chat --release ID --os VERSION
+Usage: deployment-summary.sh --app paperboard|paperterm|chat|inkling --release ID --os VERSION
                              --activation STATE [--host HOST]
 EOF
 }
@@ -32,8 +32,8 @@ while (($#)); do
   esac
 done
 
-[[ "$app" == paperboard || "$app" == paperterm || "$app" == chat ]] || \
-  die "--app must be paperboard, paperterm, or chat"
+[[ "$app" == paperboard || "$app" == paperterm || "$app" == chat || "$app" == inkling ]] || \
+  die "--app must be paperboard, paperterm, chat, or inkling"
 [[ "$release" =~ ^[0-9a-f]{16}$ ]] || die "--release must be a 16-character content ID"
 [[ -n "$os_version" && -n "$activation" ]] || die "--os and --activation are required"
 
@@ -53,6 +53,10 @@ test -x "$root/backend/entry"
 test "$(cat "/home/root/.local/share/$app/current-release")" = "$expected"
 if test "$app" = paperterm; then
   test "$($root/backend/entry --self-test)" = "paperterm backend self-test: ok"
+fi
+if test "$app" = inkling; then
+  test -s "$root/prompt.txt"
+  test "$($root/backend/entry --self-test)" = "inkling backend self-test: ok"
 fi
 if test -d "/home/root/.local/share/$app/deployment-previous"; then
   printf true

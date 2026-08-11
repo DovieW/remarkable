@@ -1,0 +1,200 @@
+# Inkling
+
+Inkling is a deliberately ephemeral conversation for the Paper Pure. The
+owner writes or draws on one persistent page; five seconds after the pen stops,
+the entire page is sent to OpenAI as the next turn. Inkling shows one short
+plain-text answer. There is no Send button and no transcript browser.
+
+## Current status
+
+The application is designed and implemented in this repository as an AppLoad
+bundle. Its aarch64 backend cross-compiles against the reviewed Paper Pure SDK,
+and its bundle, manifest, resources, icon, prompt, deployment, configuration,
+rollback, removal, and release-package paths have host-side checks.
+
+**Inkling has not been deployed to the tablet.** Its UI, pen latency, hardware
+eraser behavior, network request, and AppLoad lifecycle remain device
+acceptance tests. The repository must not describe those as verified until an
+owner explicitly authorizes deployment and they are observed on the tablet.
+
+## Interaction design
+
+- The page fills the space between a compact toolbar and the answer panel.
+- Pen and eraser are explicit controls. Clear requires a second tap within
+  three seconds so an accidental touch cannot erase the page.
+- Releasing the pen starts a five-second timer. Another stroke restarts it.
+- Blank, unchanged, already-submitted, and currently-busy pages are not sent.
+- The full visible page is captured, so retained marks remain part of the next
+  turn. Stroke coordinates are normalized so portrait/landscape changes keep
+  their placement.
+- Only the newest AI response is displayed. It defaults to the bottom and can
+  move to the right with the arrow control; that preference persists.
+- A deliberate Clear affects the page, not the displayed response or OpenAI
+  conversation. There is intentionally no transcript, Send button, or Undo.
+- Canvas strokes, layout, submission revision, latest reply, and conversation
+  identifier survive an ordinary app close or tablet restart.
+
+The initial release limits one page to 256 strokes and 1,000 sampled points per
+stroke. This bounds local state below the backend's 16 MiB message ceiling. A
+full page asks the owner to clear it rather than silently dropping old marks.
+
+## OpenAI behavior
+
+The backend makes direct HTTPS requests to the OpenAI API with these fixed
+settings:
+
+```text
+model: gpt-5.6-luna
+reasoning.effort: low
+service_tier: fast
+image detail: original
+max output tokens: 320
+```
+
+The API may report the fulfilled service tier as `priority`; Inkling records
+that non-secret value locally for diagnostics. The model and request contract
+are based on the official [GPT-5.6 Luna model
+reference](https://developers.openai.com/api/docs/models/gpt-5.6-luna), [Fast
+mode guide](https://developers.openai.com/api/docs/guides/fast-mode), and
+[conversation-state guide](https://developers.openai.com/api/docs/guides/conversation-state).
+
+Inkling creates one durable OpenAI Conversation and supplies its identifier on
+every Responses API request. Each user turn contains the complete current page
+as an original-detail PNG. The system instructions are the reviewed,
+version-controlled [`src/inkling/prompt.txt`](../src/inkling/prompt.txt).
+
+The prompt asks for playful, specific, generally short plain-text replies. It
+explicitly permits `hmm`, `...`, or genuine silence. Exact model output
+`<SILENCE>` becomes an empty answer panel; the token itself is never shown.
+
+The only function available to the model is:
+
+```text
+forget_everything({ final_line: string })
+```
+
+When invoked, the backend first durably records the conversation identifier
+and final line, then deletes the conversation through the OpenAI Conversations
+API. Only after confirmed deletion does it remove the local identifier and
+show the final line. If deletion fails, the pending reset remains recoverable
+and is retried on the next launch or turn. A new conversation is created only
+after the old deletion is confirmed. This prevents a local reset from merely
+hiding server-side history.
+
+## Architecture and data flow
+
+```text
+stylus/touch -> QML normalized strokes -> 5-second idle timer
+             -> PNG page capture -> local Unix socket -> C backend
+             -> OpenAI Responses API + durable Conversation
+             -> newest text only -> QML answer panel
+```
+
+The QML frontend is compiled into `resources.rcc`. A small aarch64 C backend
+uses AppLoad's local `SOCK_SEQPACKET` broker, libcurl, json-c, and pthreads. The
+network worker never blocks drawing. A new stroke made while a response is in
+flight becomes dirty and starts its own five-second wait after that response
+finishes.
+
+Tablet paths are intentionally separated:
+
+```text
+/home/root/xovi/exthome/appload/inkling/       reviewed application bundle
+/home/root/.config/inkling/openai-api-key      credential, root-owned mode 0600
+/home/root/.local/share/inkling/                canvas, reply, IDs, rollback data
+```
+
+Submission PNGs are temporary and deleted after success or failure. The API
+key is read into a bounded buffer for a request worker, never sent to the QML
+frontend, and zeroed afterward. Inkling uses a stable random anonymous safety
+identifier rather than tablet identity. API errors shown in the UI are generic
+and do not include credentials, response bodies, or conversation IDs.
+
+The page and newest reply can still contain personal material. Backups and
+diagnostic screenshots must therefore be handled as sensitive owner data.
+
+## Host build and checks
+
+The pinned SDK location can be overridden with `REMARKABLE_SDK_ROOT`:
+
+```bash
+scripts/remarkable build inkling --clean
+scripts/test-inkling.sh
+file build/inkling-tatsu/backend/entry
+```
+
+The expected backend is an aarch64 ELF. The completed runtime bundle is:
+
+```text
+build/inkling-tatsu/
+  manifest.json
+  resources.rcc
+  icon.png
+  prompt.txt
+  backend/entry
+```
+
+`scripts/remarkable check host` validates the source contract and secret scan.
+`scripts/remarkable check release` also cross-builds Inkling and includes a
+reproducible, checksummed `inkling-VERSION-tatsu.tar.gz` archive.
+
+## Future deployment procedure
+
+These commands are documentation, not evidence that deployment occurred:
+
+```bash
+scripts/remarkable build inkling --clean
+scripts/deploy-inkling.sh --host remarkable-usb --dry-run
+scripts/deploy-inkling.sh --host remarkable-usb
+scripts/configure-inkling.sh \
+  --host remarkable-usb \
+  --key-file secrets/inkling-openai-key
+```
+
+Deployment fails closed unless the physical USB target identifies as
+`imx93-tatsu`, `aarch64`, and an approved OS. It runs a verified backup before
+writing, stages and atomically swaps the bundle, retains one rollback bundle,
+restarts Xovi only through the reviewed USB helper, and checks the full runtime
+invariant. Credential configuration transfers an owner-only regular file
+without printing it and does not place it in the application bundle.
+
+The first authorized device session must verify, in order:
+
+1. The normal `xochitl`/Xovi/AppLoad/read-only-root invariant after deployment.
+2. Physical launch and return without a `xochitl` restart.
+3. Drawing, erasing, clearing, orientation, and five-second inactivity behavior.
+4. One live low-reasoning Fast-tier response using the configured model.
+5. Persistence across app close, and later across a separately approved reboot.
+6. A controlled `forget_everything` test only if the owner accepts deletion of
+   that test conversation.
+
+Do not claim hardware-eraser integration yet. The on-screen eraser is complete;
+mapping the Paper Pure eraser end needs a runtime input-event probe and should
+be added only after its event semantics are observed without weakening normal
+touch handling.
+
+## Rollback and removal
+
+After a future deployment, rollback remains physical-USB-only:
+
+```bash
+scripts/rollback-inkling.sh --host remarkable-usb --dry-run
+scripts/rollback-inkling.sh --host remarkable-usb
+```
+
+Ordinary removal keeps the credential, local page, reply, and conversation ID
+so reinstalling can resume the same conversation:
+
+```bash
+scripts/remove-inkling.sh --host remarkable-usb
+```
+
+Explicit purge first asks the backend to delete all stored OpenAI conversation
+IDs. It removes the local state and key only after server deletion succeeds:
+
+```bash
+scripts/remove-inkling.sh --host remarkable-usb --purge-data
+```
+
+Both mutating paths back up first, refuse to operate while Inkling is open,
+restart AppLoad through physical USB, and recheck the runtime invariant.

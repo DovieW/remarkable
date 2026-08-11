@@ -5,7 +5,7 @@ set -Eeuo pipefail
 readonly PROGRAM_NAME="${0##*/}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly ROOT
-readonly SECRET_PATTERN='(pb_(device|client)_[A-Za-z0-9_-]{20,}|tskey-(auth|client)-[A-Za-z0-9]{10,}-[A-Za-z0-9]{10,}|BEGIN (OPENSSH|RSA|EC) PRIVATE KEY)'
+readonly SECRET_PATTERN='(pb_(device|client)_[A-Za-z0-9_-]{20,}|tskey-(auth|client)-[A-Za-z0-9]{10,}-[A-Za-z0-9]{10,}|sk-[A-Za-z0-9_-]{20,}|BEGIN (OPENSSH|RSA|EC) PRIVATE KEY)'
 readonly TAILNET_PATTERN='[A-Za-z0-9.-]+\.ts\.net'
 
 die() { printf '%s: %s\n' "$PROGRAM_NAME" "$*" >&2; exit 1; }
@@ -19,7 +19,7 @@ if git grep -Iq . -- ':!PERSONAL.md' ':!secrets/**' && git grep -IqE "$SECRET_PA
   die "possible secret or private tailnet credential found in tracked files"
 fi
 
-if rg -q --hidden --glob '!PERSONAL.md' --glob '!secrets/**' --glob '!.git/**' \
+if rg -q --hidden --glob '!PERSONAL.md' --glob '!secrets/**' --glob '!.env' --glob '!.env.*' --glob '!.git/**' \
   "$SECRET_PATTERN" .; then
   die "possible secret found in the working tree"
 fi

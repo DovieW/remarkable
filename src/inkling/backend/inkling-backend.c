@@ -1,0 +1,689 @@
+#define _POSIX_C_SOURCE 200809L
+#include <curl/curl.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <json-c/json.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#define APP_ROOT "/home/root/xovi/exthome/appload/inkling"
+#define CONFIG_DIR "/home/root/.config/inkling"
+#define DATA_DIR "/home/root/.local/share/inkling"
+#define KEY_PATH CONFIG_DIR "/openai-api-key"
+#define PROMPT_PATH APP_ROOT "/prompt.txt"
+#define CANVAS_PATH DATA_DIR "/canvas.json"
+#define REPLY_PATH DATA_DIR "/latest-reply"
+#define CONVERSATION_PATH DATA_DIR "/conversation-id"
+#define SAFETY_PATH DATA_DIR "/safety-id"
+#define TIER_PATH DATA_DIR "/last-service-tier"
+#define PENDING_CONVERSATION_PATH DATA_DIR "/pending-reset-conversation"
+#define PENDING_LINE_PATH DATA_DIR "/pending-reset-line"
+#define API_BASE "https://api.openai.com/v1"
+#define MODEL "gpt-5.6-luna"
+#define MAX_MESSAGE (16U * 1024U * 1024U)
+#define MAX_IMAGE (8U * 1024U * 1024U)
+#define MAX_RESPONSE (16U * 1024U * 1024U)
+#define MAX_PROMPT 16384U
+
+#define MSG_PERSIST 1U
+#define MSG_SUBMIT 2U
+#define MSG_STATE 101U
+#define MSG_REPLY 102U
+#define MSG_STATUS 103U
+#define MSG_ERROR 104U
+#define MSG_SYSTEM_TERMINATE UINT32_MAX
+#define MSG_SYSTEM_NEW_COORDINATOR (UINT32_MAX - 1U)
+
+struct header { uint32_t type; uint32_t length; };
+struct buffer { char *data; size_t length; size_t capacity; };
+struct worker_input { unsigned long revision; int reset_only; };
+
+static int socket_fd = -1;
+static volatile int stopping = 0;
+static pthread_mutex_t send_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t worker_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_t worker_thread;
+static int worker_started = 0;
+static int worker_busy = 0;
+
+static void secure_zero(char *value, size_t length) {
+    volatile unsigned char *cursor = (volatile unsigned char *)value;
+    while (length--) *cursor++ = 0;
+}
+
+static void send_message(uint32_t type, const char *text) {
+    size_t length = text ? strlen(text) : 0;
+    struct header message;
+    if (length > UINT32_MAX) return;
+    message.type = type;
+    message.length = (uint32_t)length;
+    pthread_mutex_lock(&send_lock);
+    if (socket_fd >= 0 && send(socket_fd, &message, sizeof(message), MSG_NOSIGNAL) == (ssize_t)sizeof(message) && length)
+        (void)send(socket_fd, text, length, MSG_NOSIGNAL);
+    pthread_mutex_unlock(&send_lock);
+}
+
+static int ensure_directory(const char *path, mode_t mode) {
+    struct stat metadata;
+    if (mkdir(path, mode) && errno != EEXIST) return -1;
+    if (lstat(path, &metadata) || !S_ISDIR(metadata.st_mode) || metadata.st_uid != 0) return -1;
+    return chmod(path, mode);
+}
+
+static int make_directories(void) {
+    return ensure_directory("/home/root/.config", 0700) ||
+           ensure_directory(CONFIG_DIR, 0700) ||
+           ensure_directory("/home/root/.local", 0700) ||
+           ensure_directory("/home/root/.local/share", 0700) ||
+           ensure_directory(DATA_DIR, 0700) ? -1 : 0;
+}
+
+static char *read_file(const char *path, size_t maximum, size_t *length_out) {
+    struct stat metadata;
+    FILE *file;
+    char *contents;
+    size_t length;
+    if (lstat(path, &metadata) || !S_ISREG(metadata.st_mode) || metadata.st_size < 0 || (size_t)metadata.st_size > maximum) return NULL;
+    file = fopen(path, "rb");
+    if (!file) return NULL;
+    contents = malloc((size_t)metadata.st_size + 1U);
+    if (!contents) { fclose(file); return NULL; }
+    length = fread(contents, 1, (size_t)metadata.st_size, file);
+    if (ferror(file)) { fclose(file); free(contents); return NULL; }
+    if (fclose(file)) { free(contents); return NULL; }
+    contents[length] = '\0';
+    if (length_out) *length_out = length;
+    return contents;
+}
+
+static int write_atomic(const char *path, const char *contents, size_t length) {
+    char temporary[512];
+    int descriptor;
+    size_t written = 0;
+    snprintf(temporary, sizeof(temporary), "%s.tmp.%ld", path, (long)getpid());
+    descriptor = open(temporary, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (descriptor < 0) return -1;
+    while (written < length) {
+        ssize_t count = write(descriptor, contents + written, length - written);
+        if (count <= 0) { close(descriptor); unlink(temporary); return -1; }
+        written += (size_t)count;
+    }
+    if (fsync(descriptor)) {
+        close(descriptor);
+        unlink(temporary);
+        return -1;
+    }
+    if (close(descriptor) || rename(temporary, path)) { unlink(temporary); return -1; }
+    return 0;
+}
+
+static int valid_identifier(const char *value) {
+    size_t index, length = value ? strlen(value) : 0;
+    if (length < 8 || length > 240) return 0;
+    for (index = 0; index < length; index++) {
+        char c = value[index];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-')) return 0;
+    }
+    return 1;
+}
+
+static int read_key(char key[512]) {
+    struct stat metadata;
+    FILE *file;
+    size_t length;
+    if (lstat(KEY_PATH, &metadata) || !S_ISREG(metadata.st_mode) || metadata.st_uid != 0 || (metadata.st_mode & 077)) return -1;
+    file = fopen(KEY_PATH, "r");
+    if (!file) return -1;
+    length = fread(key, 1, 511, file);
+    fclose(file);
+    while (length && (key[length - 1] == '\n' || key[length - 1] == '\r')) length--;
+    key[length] = '\0';
+    return length >= 32 ? 0 : -1;
+}
+
+static size_t append_response(void *contents, size_t size, size_t count, void *user) {
+    struct buffer *target = user;
+    size_t bytes = size * count, needed;
+    char *next;
+    if (count && bytes / count != size) return 0;
+    needed = target->length + bytes + 1U;
+    if (needed > MAX_RESPONSE) return 0;
+    if (needed > target->capacity) {
+        size_t capacity = target->capacity ? target->capacity : 4096;
+        while (capacity < needed) capacity *= 2;
+        next = realloc(target->data, capacity);
+        if (!next) return 0;
+        target->data = next;
+        target->capacity = capacity;
+    }
+    memcpy(target->data + target->length, contents, bytes);
+    target->length += bytes;
+    target->data[target->length] = '\0';
+    return bytes;
+}
+
+static int api_request(const char *path, const char *method, const char *body,
+                       const char *key, struct buffer *response, long *status) {
+    CURL *curl = curl_easy_init();
+    struct curl_slist *headers = NULL;
+    char authorization[560], url[512];
+    CURLcode result;
+    if (!curl) return -1;
+    snprintf(url, sizeof(url), "%s%s", API_BASE, path);
+    snprintf(authorization, sizeof(authorization), "Authorization: Bearer %s", key);
+    headers = curl_slist_append(headers, authorization);
+    headers = curl_slist_append(headers, "Content-Type: application/json");
+    curl_easy_setopt(curl, CURLOPT_URL, url);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, append_response);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, response);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 90L);
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
+    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+    curl_easy_setopt(curl, CURLOPT_CAINFO, "/etc/ssl/certs/ca-certificates.crt");
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "Inkling/0.1");
+    curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
+    if (method) curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method);
+    if (body) {
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body);
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)strlen(body));
+    }
+    result = curl_easy_perform(curl);
+    *status = 0;
+    if (result == CURLE_OK) curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, status);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    secure_zero(authorization, sizeof(authorization));
+    return result == CURLE_OK ? 0 : -1;
+}
+
+static char *base64_encode(const unsigned char *input, size_t length) {
+    static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t output_length = 4U * ((length + 2U) / 3U), source = 0, target = 0;
+    char *output = malloc(output_length + 1U);
+    if (!output) return NULL;
+    while (source < length) {
+        uint32_t first = source < length ? input[source++] : 0;
+        uint32_t second = source < length ? input[source++] : 0;
+        uint32_t third = source < length ? input[source++] : 0;
+        uint32_t value = (first << 16) | (second << 8) | third;
+        output[target++] = alphabet[(value >> 18) & 63U];
+        output[target++] = alphabet[(value >> 12) & 63U];
+        output[target++] = alphabet[(value >> 6) & 63U];
+        output[target++] = alphabet[value & 63U];
+    }
+    if (length % 3U) output[output_length - 1U] = '=';
+    if (length % 3U == 1U) output[output_length - 2U] = '=';
+    output[output_length] = '\0';
+    return output;
+}
+
+static int random_identifier(char output[41]) {
+    unsigned char bytes[16];
+    int descriptor = open("/dev/urandom", O_RDONLY);
+    size_t index;
+    if (descriptor < 0 || read(descriptor, bytes, sizeof(bytes)) != (ssize_t)sizeof(bytes)) { if (descriptor >= 0) close(descriptor); return -1; }
+    close(descriptor);
+    memcpy(output, "inkling-", 8);
+    for (index = 0; index < sizeof(bytes); index++) snprintf(output + 8 + index * 2, 3, "%02x", bytes[index]);
+    return 0;
+}
+
+static char *safety_identifier(void) {
+    size_t length = 0;
+    char *saved = read_file(SAFETY_PATH, 80, &length);
+    char generated[41];
+    if (saved && length >= 16) return saved;
+    free(saved);
+    if (random_identifier(generated) || write_atomic(SAFETY_PATH, generated, strlen(generated))) return NULL;
+    return strdup(generated);
+}
+
+static int save_canvas(const char *contents, size_t length) {
+    json_object *parsed;
+    const char *normalized;
+    int result;
+    if (!contents || !length || length > MAX_MESSAGE) return -1;
+    parsed = json_tokener_parse(contents);
+    if (!parsed || json_object_get_type(parsed) != json_type_object) { if (parsed) json_object_put(parsed); return -1; }
+    normalized = json_object_to_json_string_ext(parsed, JSON_C_TO_STRING_PLAIN);
+    result = write_atomic(CANVAS_PATH, normalized, strlen(normalized));
+    json_object_put(parsed);
+    return result;
+}
+
+static void send_initial_state(void) {
+    size_t canvas_length = 0, reply_length = 0;
+    char *canvas_text = read_file(CANVAS_PATH, MAX_MESSAGE, &canvas_length);
+    char *reply = read_file(REPLY_PATH, MAX_MESSAGE, &reply_length);
+    json_object *root = json_object_new_object();
+    json_object *canvas = canvas_text ? json_tokener_parse(canvas_text) : NULL;
+    if (!canvas || json_object_get_type(canvas) != json_type_object) {
+        if (canvas) json_object_put(canvas);
+        canvas = json_object_new_object();
+    }
+    json_object_object_add(root, "canvas", canvas);
+    json_object_object_add(root, "reply", json_object_new_string_len(reply ? reply : "", (int)reply_length));
+    send_message(MSG_STATE, json_object_to_json_string_ext(root, JSON_C_TO_STRING_PLAIN));
+    json_object_put(root);
+    free(canvas_text);
+    free(reply);
+}
+
+static int create_conversation(const char *key, char output[241]) {
+    struct buffer response = {0};
+    long status;
+    json_object *root = NULL, *id = NULL;
+    int result = -1;
+    if (api_request("/conversations", "POST", "{}", key, &response, &status) || status < 200 || status >= 300 || !response.data) goto done;
+    root = json_tokener_parse(response.data);
+    if (!root || !json_object_object_get_ex(root, "id", &id) || json_object_get_type(id) != json_type_string) goto done;
+    if (!valid_identifier(json_object_get_string(id))) goto done;
+    snprintf(output, 241, "%s", json_object_get_string(id));
+    if (write_atomic(CONVERSATION_PATH, output, strlen(output))) goto done;
+    result = 0;
+done:
+    if (root) json_object_put(root);
+    free(response.data);
+    return result;
+}
+
+static int load_conversation(const char *key, char output[241]) {
+    size_t length = 0;
+    char *saved = read_file(CONVERSATION_PATH, 240, &length);
+    if (saved) {
+        while (length && (saved[length - 1] == '\n' || saved[length - 1] == '\r')) saved[--length] = '\0';
+        if (valid_identifier(saved)) { snprintf(output, 241, "%s", saved); free(saved); return 0; }
+        free(saved);
+    }
+    return create_conversation(key, output);
+}
+
+static int delete_conversation(const char *key, const char *conversation) {
+    char path[300];
+    struct buffer response = {0};
+    long status;
+    int result;
+    if (!valid_identifier(conversation)) return -1;
+    snprintf(path, sizeof(path), "/conversations/%s", conversation);
+    result = api_request(path, "DELETE", NULL, key, &response, &status);
+    free(response.data);
+    return !result && ((status >= 200 && status < 300) || status == 404) ? 0 : -1;
+}
+
+static char *read_identifier_file(const char *path) {
+    size_t length = 0;
+    char *value = read_file(path, 240, &length);
+    if (!value) return NULL;
+    while (length && (value[length - 1] == '\n' || value[length - 1] == '\r')) value[--length] = '\0';
+    if (!valid_identifier(value)) { free(value); return NULL; }
+    return value;
+}
+
+static int delete_stored_conversations(void) {
+    char key[512] = {0};
+    char *current = read_identifier_file(CONVERSATION_PATH);
+    char *pending = read_identifier_file(PENDING_CONVERSATION_PATH);
+    int result = 1;
+    if (!current && !pending) {
+        puts("Inkling has no stored OpenAI conversation.");
+        return 0;
+    }
+    if (read_key(key)) {
+        fputs("Inkling cannot delete its OpenAI conversation without its configured key.\n", stderr);
+        goto done;
+    }
+    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) goto done;
+    if ((pending && delete_conversation(key, pending)) ||
+        (current && (!pending || strcmp(current, pending)) && delete_conversation(key, current))) {
+        curl_global_cleanup();
+        fputs("Inkling could not confirm OpenAI conversation deletion; local identifiers were retained.\n", stderr);
+        goto done;
+    }
+    curl_global_cleanup();
+    unlink(CONVERSATION_PATH);
+    unlink(PENDING_CONVERSATION_PATH);
+    unlink(PENDING_LINE_PATH);
+    puts("Inkling OpenAI conversation deleted.");
+    result = 0;
+done:
+    secure_zero(key, sizeof(key));
+    free(current);
+    free(pending);
+    return result;
+}
+
+static int finish_pending_reset(const char *key) {
+    size_t conversation_length = 0, line_length = 0;
+    char *conversation = read_file(PENDING_CONVERSATION_PATH, 240, &conversation_length);
+    char *line = read_file(PENDING_LINE_PATH, 4096, &line_length);
+    if (!conversation || !line) { free(conversation); free(line); return 0; }
+    if (delete_conversation(key, conversation)) { free(conversation); free(line); return -1; }
+    unlink(CONVERSATION_PATH);
+    unlink(PENDING_CONVERSATION_PATH);
+    unlink(PENDING_LINE_PATH);
+    if (write_atomic(REPLY_PATH, line, line_length)) { free(conversation); free(line); return -1; }
+    send_message(MSG_REPLY, line);
+    free(conversation);
+    free(line);
+    return 1;
+}
+
+static json_object *tool_definition(void) {
+    json_object *tool = json_object_new_object();
+    json_object *parameters = json_object_new_object();
+    json_object *properties = json_object_new_object();
+    json_object *line = json_object_new_object();
+    json_object *required = json_object_new_array();
+    json_object_object_add(tool, "type", json_object_new_string("function"));
+    json_object_object_add(tool, "name", json_object_new_string("forget_everything"));
+    json_object_object_add(tool, "description", json_object_new_string("Rarely and permanently forget the shared conversation. The supplied final line is the only visible trace before the next meeting begins fresh."));
+    json_object_object_add(tool, "strict", json_object_new_boolean(1));
+    json_object_object_add(line, "type", json_object_new_string("string"));
+    json_object_object_add(line, "minLength", json_object_new_int(1));
+    json_object_object_add(line, "maxLength", json_object_new_int(1000));
+    json_object_object_add(properties, "final_line", line);
+    json_object_array_add(required, json_object_new_string("final_line"));
+    json_object_object_add(parameters, "type", json_object_new_string("object"));
+    json_object_object_add(parameters, "properties", properties);
+    json_object_object_add(parameters, "required", required);
+    json_object_object_add(parameters, "additionalProperties", json_object_new_boolean(0));
+    json_object_object_add(tool, "parameters", parameters);
+    return tool;
+}
+
+static json_object *build_response_request(const char *conversation, const char *prompt,
+                                           const char *image_base64, const char *safety_id) {
+    json_object *root = json_object_new_object();
+    json_object *reasoning = json_object_new_object();
+    json_object *input = json_object_new_array();
+    json_object *message = json_object_new_object();
+    json_object *content = json_object_new_array();
+    json_object *context = json_object_new_object();
+    json_object *image = json_object_new_object();
+    json_object *tools = json_object_new_array();
+    size_t prefix_length = strlen("data:image/png;base64,"), image_length = strlen(image_base64);
+    char *data_url = malloc(prefix_length + image_length + 1U);
+    if (!data_url) { json_object_put(root); return NULL; }
+    memcpy(data_url, "data:image/png;base64,", prefix_length);
+    memcpy(data_url + prefix_length, image_base64, image_length + 1U);
+    json_object_object_add(root, "model", json_object_new_string(MODEL));
+    json_object_object_add(reasoning, "effort", json_object_new_string("low"));
+    json_object_object_add(root, "reasoning", reasoning);
+    json_object_object_add(root, "service_tier", json_object_new_string("fast"));
+    json_object_object_add(root, "conversation", json_object_new_string(conversation));
+    json_object_object_add(root, "instructions", json_object_new_string(prompt));
+    json_object_object_add(root, "max_output_tokens", json_object_new_int(320));
+    json_object_object_add(root, "safety_identifier", json_object_new_string(safety_id));
+    json_object_object_add(context, "type", json_object_new_string("input_text"));
+    json_object_object_add(context, "text", json_object_new_string("This image is the user's complete current canvas. It may preserve marks you have seen before and include new changes. Respond only to the user, following your instructions."));
+    json_object_object_add(image, "type", json_object_new_string("input_image"));
+    json_object_object_add(image, "image_url", json_object_new_string(data_url));
+    json_object_object_add(image, "detail", json_object_new_string("original"));
+    free(data_url);
+    json_object_array_add(content, context);
+    json_object_array_add(content, image);
+    json_object_object_add(message, "role", json_object_new_string("user"));
+    json_object_object_add(message, "content", content);
+    json_object_array_add(input, message);
+    json_object_object_add(root, "input", input);
+    json_object_array_add(tools, tool_definition());
+    json_object_object_add(root, "tools", tools);
+    json_object_object_add(root, "tool_choice", json_object_new_string("auto"));
+    return root;
+}
+
+static int append_text(char **target, size_t *length, const char *text) {
+    size_t addition = strlen(text), separator = *length ? 1U : 0U;
+    char *next;
+    if (*length + separator + addition > 8192U) return -1;
+    next = realloc(*target, *length + separator + addition + 1U);
+    if (!next) return -1;
+    *target = next;
+    if (separator) next[(*length)++] = '\n';
+    memcpy(next + *length, text, addition + 1U);
+    *length += addition;
+    return 0;
+}
+
+static int parse_response(const char *contents, char **reply, char **final_line, char **tier) {
+    json_object *root = json_tokener_parse(contents), *output = NULL, *service = NULL;
+    size_t reply_length = 0;
+    size_t index;
+    int saw_forget_call = 0;
+    if (!root || !json_object_object_get_ex(root, "output", &output) || json_object_get_type(output) != json_type_array) goto fail;
+    if (json_object_object_get_ex(root, "service_tier", &service) && json_object_get_type(service) == json_type_string)
+        *tier = strdup(json_object_get_string(service));
+    for (index = 0; index < json_object_array_length(output); index++) {
+        json_object *item = json_object_array_get_idx(output, index), *type = NULL;
+        const char *type_text;
+        if (!item || !json_object_object_get_ex(item, "type", &type)) continue;
+        type_text = json_object_get_string(type);
+        if (!strcmp(type_text, "function_call")) {
+            json_object *name = NULL, *arguments = NULL;
+            if (json_object_object_get_ex(item, "name", &name) && !strcmp(json_object_get_string(name), "forget_everything") &&
+                json_object_object_get_ex(item, "arguments", &arguments)) {
+                saw_forget_call = 1;
+                json_object *parsed = json_tokener_parse(json_object_get_string(arguments)), *line = NULL;
+                if (parsed && json_object_object_get_ex(parsed, "final_line", &line) && json_object_get_type(line) == json_type_string) {
+                    const char *value = json_object_get_string(line);
+                    size_t length = strlen(value);
+                    if (length >= 1 && length <= 1000) *final_line = strdup(value);
+                }
+                if (parsed) json_object_put(parsed);
+            }
+        } else if (!strcmp(type_text, "message")) {
+            json_object *parts = NULL;
+            size_t part_index;
+            if (!json_object_object_get_ex(item, "content", &parts) || json_object_get_type(parts) != json_type_array) continue;
+            for (part_index = 0; part_index < json_object_array_length(parts); part_index++) {
+                json_object *part = json_object_array_get_idx(parts, part_index), *part_type = NULL, *text = NULL;
+                if (!part || !json_object_object_get_ex(part, "type", &part_type)) continue;
+                if (!strcmp(json_object_get_string(part_type), "output_text") && json_object_object_get_ex(part, "text", &text))
+                    (void)append_text(reply, &reply_length, json_object_get_string(text));
+                else if (!strcmp(json_object_get_string(part_type), "refusal") && json_object_object_get_ex(part, "refusal", &text))
+                    (void)append_text(reply, &reply_length, json_object_get_string(text));
+            }
+        }
+    }
+    if (saw_forget_call && !*final_line) goto fail;
+    if (!*reply) *reply = strdup("");
+    json_object_put(root);
+    return *reply && (!*final_line || **final_line) ? 0 : -1;
+fail:
+    if (root) json_object_put(root);
+    free(*reply);
+    free(*final_line);
+    free(*tier);
+    *reply = NULL;
+    *final_line = NULL;
+    *tier = NULL;
+    return -1;
+}
+
+static int perform_turn(unsigned long revision, const char *key) {
+    char image_path[512], conversation[241];
+    size_t image_length = 0, prompt_length = 0;
+    unsigned char *image_bytes = NULL;
+    char *encoded = NULL, *prompt = NULL, *safety_id = NULL;
+    json_object *request = NULL;
+    struct buffer response = {0};
+    long status = 0;
+    char *reply = NULL, *final_line = NULL, *tier = NULL;
+    int result = -1;
+    snprintf(image_path, sizeof(image_path), DATA_DIR "/submission-%lu.png", revision);
+    image_bytes = (unsigned char *)read_file(image_path, MAX_IMAGE, &image_length);
+    if (!image_bytes || image_length < 24 || memcmp(image_bytes + 1, "PNG", 3)) goto done;
+    prompt = read_file(PROMPT_PATH, MAX_PROMPT, &prompt_length);
+    if (!prompt || !prompt_length || load_conversation(key, conversation)) goto done;
+    encoded = base64_encode(image_bytes, image_length);
+    safety_id = safety_identifier();
+    if (!encoded || !safety_id) goto done;
+    request = build_response_request(conversation, prompt, encoded, safety_id);
+    if (!request) goto done;
+    if (api_request("/responses", "POST", json_object_to_json_string_ext(request, JSON_C_TO_STRING_PLAIN), key, &response, &status) || status < 200 || status >= 300 || !response.data) goto done;
+    if (parse_response(response.data, &reply, &final_line, &tier)) goto done;
+    if (tier) (void)write_atomic(TIER_PATH, tier, strlen(tier));
+    if (final_line) {
+        if (write_atomic(PENDING_CONVERSATION_PATH, conversation, strlen(conversation)) ||
+            write_atomic(PENDING_LINE_PATH, final_line, strlen(final_line))) goto done;
+        if (finish_pending_reset(key) < 1) { send_message(MSG_ERROR, "forgetting is still pending"); goto done; }
+    } else {
+        if (!strcmp(reply, "<SILENCE>")) reply[0] = '\0';
+        if (write_atomic(REPLY_PATH, reply, strlen(reply))) goto done;
+        send_message(MSG_REPLY, reply);
+    }
+    result = 0;
+done:
+    unlink(image_path);
+    if (request) json_object_put(request);
+    free(image_bytes);
+    free(encoded);
+    free(prompt);
+    free(safety_id);
+    free(response.data);
+    free(reply);
+    free(final_line);
+    free(tier);
+    return result;
+}
+
+static void *worker_main(void *opaque) {
+    struct worker_input *input = opaque;
+    char key[512] = {0};
+    int pending;
+    if (read_key(key)) {
+        send_message(MSG_ERROR, "OpenAI key is not configured");
+        goto done;
+    }
+    pending = finish_pending_reset(key);
+    if (pending < 0) { send_message(MSG_ERROR, "forgetting is still pending"); goto done; }
+    if (!input->reset_only) {
+        if (perform_turn(input->revision, key)) send_message(MSG_ERROR, "Inkling could not answer; change the page to try again");
+    }
+done:
+    secure_zero(key, sizeof(key));
+    pthread_mutex_lock(&worker_lock);
+    worker_busy = 0;
+    pthread_mutex_unlock(&worker_lock);
+    free(input);
+    return NULL;
+}
+
+static int start_worker(unsigned long revision, int reset_only) {
+    struct worker_input *input;
+    pthread_mutex_lock(&worker_lock);
+    if (worker_busy) { pthread_mutex_unlock(&worker_lock); return -1; }
+    if (worker_started) { pthread_join(worker_thread, NULL); worker_started = 0; }
+    input = calloc(1, sizeof(*input));
+    if (!input) { pthread_mutex_unlock(&worker_lock); return -1; }
+    input->revision = revision;
+    input->reset_only = reset_only;
+    worker_busy = 1;
+    if (pthread_create(&worker_thread, NULL, worker_main, input)) { worker_busy = 0; free(input); pthread_mutex_unlock(&worker_lock); return -1; }
+    worker_started = 1;
+    pthread_mutex_unlock(&worker_lock);
+    return 0;
+}
+
+static int connect_appload(const char *path) {
+    struct sockaddr_un address;
+    int descriptor = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+    size_t length = strlen(path);
+    if (descriptor < 0 || length >= sizeof(address.sun_path)) return -1;
+    memset(&address, 0, sizeof(address));
+    address.sun_family = AF_UNIX;
+    memcpy(address.sun_path, path, length + 1U);
+    if (connect(descriptor, (struct sockaddr *)&address, sizeof(address))) { close(descriptor); return -1; }
+    return descriptor;
+}
+
+static int self_test(const char *prompt_path) {
+    FILE *prompt = fopen(prompt_path, "r");
+    char contents[MAX_PROMPT + 1U];
+    char *encoded = NULL, *reply = NULL, *final_line = NULL, *tier = NULL;
+    json_object *request = NULL, *field = NULL, *reasoning = NULL;
+    size_t length;
+    int result = 1;
+    static const char response[] =
+        "{\"service_tier\":\"priority\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"hmm\"}]}]}";
+    static const char reset[] =
+        "{\"output\":[{\"type\":\"function_call\",\"name\":\"forget_everything\",\"arguments\":\"{\\\"final_line\\\":\\\"See you anew.\\\"}\"}]}";
+    static const char invalid_reset[] =
+        "{\"output\":[{\"type\":\"function_call\",\"name\":\"forget_everything\",\"arguments\":\"{}\"}]}";
+    if (!prompt) goto done;
+    length = fread(contents, 1, MAX_PROMPT, prompt);
+    if (ferror(prompt)) { fclose(prompt); prompt = NULL; goto done; }
+    if (fclose(prompt)) { prompt = NULL; goto done; }
+    prompt = NULL;
+    contents[length] = '\0';
+    if (!strstr(contents, "<SILENCE>") || !strstr(contents, "forget_everything") || strcmp(MODEL, "gpt-5.6-luna")) goto done;
+    encoded = base64_encode((const unsigned char *)"Man", 3);
+    if (!encoded || strcmp(encoded, "TWFu")) goto done;
+    request = build_response_request("conv_example", contents, encoded, "inkling-example");
+    if (!request || !json_object_object_get_ex(request, "model", &field) || strcmp(json_object_get_string(field), MODEL) ||
+        !json_object_object_get_ex(request, "service_tier", &field) || strcmp(json_object_get_string(field), "fast") ||
+        !json_object_object_get_ex(request, "reasoning", &reasoning) ||
+        !json_object_object_get_ex(reasoning, "effort", &field) || strcmp(json_object_get_string(field), "low")) goto done;
+    if (parse_response(response, &reply, &final_line, &tier) || strcmp(reply, "hmm") || final_line || !tier || strcmp(tier, "priority")) goto done;
+    free(reply); reply = NULL; free(tier); tier = NULL;
+    if (parse_response(reset, &reply, &final_line, &tier) || !final_line || strcmp(final_line, "See you anew.")) goto done;
+    free(reply); reply = NULL; free(final_line); final_line = NULL; free(tier); tier = NULL;
+    if (!parse_response(invalid_reset, &reply, &final_line, &tier)) goto done;
+    puts("inkling backend self-test: ok");
+    result = 0;
+done:
+    if (prompt) fclose(prompt);
+    if (request) json_object_put(request);
+    free(encoded);
+    free(reply);
+    free(final_line);
+    free(tier);
+    return result;
+}
+
+int main(int argc, char **argv) {
+    struct header message;
+    char *body = NULL;
+    if ((argc == 2 || argc == 3) && !strcmp(argv[1], "--self-test")) return self_test(argc == 3 ? argv[2] : PROMPT_PATH);
+    if (argc == 2 && !strcmp(argv[1], "--delete-conversation")) return delete_stored_conversations();
+    if (argc != 2 || make_directories() || curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK ||
+        (socket_fd = connect_appload(argv[1])) < 0) return 1;
+    send_initial_state();
+    if (!access(PENDING_CONVERSATION_PATH, F_OK)) (void)start_worker(0, 1);
+    while (!stopping && recv(socket_fd, &message, sizeof(message), 0) == (ssize_t)sizeof(message) && message.length <= MAX_MESSAGE) {
+        free(body);
+        body = calloc((size_t)message.length + 1U, 1);
+        if (!body || (message.length && recv(socket_fd, body, message.length, 0) != (ssize_t)message.length)) break;
+        if (message.type == MSG_SYSTEM_TERMINATE) break;
+        if (message.type == MSG_SYSTEM_NEW_COORDINATOR) send_initial_state();
+        else if (message.type == MSG_PERSIST) {
+            if (save_canvas(body, message.length)) send_message(MSG_ERROR, "page state could not be saved");
+        } else if (message.type == MSG_SUBMIT) {
+            char *end = NULL;
+            unsigned long revision = strtoul(body, &end, 10);
+            if (!body[0] || !end || *end || !revision || start_worker(revision, 0))
+                send_message(MSG_ERROR, "Inkling is already thinking");
+        }
+    }
+    stopping = 1;
+    shutdown(socket_fd, SHUT_RDWR);
+    close(socket_fd);
+    if (worker_started) pthread_join(worker_thread, NULL);
+    free(body);
+    curl_global_cleanup();
+    return 0;
+}

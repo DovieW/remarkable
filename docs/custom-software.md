@@ -18,6 +18,7 @@ reMarkable OS image `3.27.3.0` on the `aarch64`/`rmppure` platform.
 | NetSurf | `0.5.0-r1` | Lightweight browser for simple and mostly static sites |
 | reMarkdown | `0.1.0-r0` | Plain-text Markdown editor with an on-screen keyboard |
 | PaperTerm | repository build | Native PTY terminal for reviewed SSH profiles |
+| Inkling | repository build, not deployed | Handwritten OpenAI conversation with one visible reply |
 | Stock UI profile | 11 pinned Vellum packages | Small stock-interface fixes and controls |
 | Guarded Xovi startup | repository build | Verified Xovi/AppLoad activation after reboot |
 
@@ -125,6 +126,16 @@ tailnet targets. It is not remotely launchable and remote input is blocked
 while it is foregrounded. Explicit authenticated screenshots are supported
 for diagnostics and should be treated as sensitive terminal output.
 Configuration and lifecycle instructions live in [paperterm.md](paperterm.md).
+
+## Inkling
+
+Inkling is implemented and host-built but intentionally not installed on the
+tablet. It sends a changed page after five seconds of writing inactivity and
+shows only the newest text response. Its OpenAI conversation, credential
+boundary, prompt, deployment acceptance plan, rollback, and purge behavior are
+documented in [inkling.md](inkling.md). Do not infer physical compatibility
+from the successful cross-build; the first device deployment remains pending
+explicit owner authorization.
 
 ## Health check
 
