@@ -1,8 +1,9 @@
 # Inkling
 
 Inkling is a deliberately ephemeral conversation for the Paper Pure. The
-owner writes or draws on one persistent page; five seconds after the pen stops,
-the entire page is sent to OpenAI as the next turn. Inkling shows one short
+owner writes or draws on one persistent page; after a configurable one-to-five
+second pause (five seconds by default), the entire page is sent to OpenAI as
+the next turn. Inkling shows one short
 plain-text answer. There is no Send button and no transcript browser.
 
 ## Current status
@@ -58,7 +59,7 @@ the safest next experiment is a small C++ `QQuickItem` scene-graph ink surface.
 A direct QTFB/framebuffer frontend is a larger fallback if that remains too
 slow. Exact parity with the stock proprietary ink pipeline is not assumed.
 
-Version `0.5.0` is the host-built native-renderer candidate. It moves stylus
+Version `0.5.1` is the host-built native-renderer candidate. It moves stylus
 sampling and stroke geometry into a C++ `QQuickItem`, renders triangle-strip
 strokes directly in Qt's scene graph, and crosses into QML only when a stroke
 finishes. The native item rejects synthesized mouse events and does not accept
@@ -68,13 +69,16 @@ adapter registers the native QML type; Inkling loads it dynamically and keeps
 the `0.4.3` Canvas/input path as a launch-safe fallback. STATUS reports which
 renderer is active. This candidate cross-builds for aarch64, but it has not
 been installed or physically latency-tested because the tablet was unplugged.
+It also adds persistent `1` through `5` second send-delay buttons to STATUS;
+older saved state defaults to five seconds.
 
 ## Interaction design
 
 - The page fills the space between a compact toolbar and the answer panel.
 - Pen and eraser are explicit controls. Clear acts immediately without a
   confirmation step.
-- Releasing the pen starts a five-second timer. Another stroke restarts it.
+- Releasing the pen starts the selected one-to-five-second timer. Another
+  stroke restarts it.
 - Inkling requests a full e-ink cleanup when a page is submitted, cleared,
   restored, rearranged, or answered, plus every seven completed strokes.
 - Blank, unchanged, already-submitted, and currently-busy pages are not sent.
@@ -88,8 +92,9 @@ been installed or physically latency-tested because the tablet was unplugged.
   conversation. There is intentionally no transcript, Send button, or Undo.
 - `STATUS` shows the model, exact current context use, app context limit,
   selected and last fulfilled service tiers, compaction count, and completed
-  turn count. The modal also changes the model and requested service tier;
-  both choices persist across app and tablet restarts.
+  turn count. The modal also changes the model, requested service tier, and
+  one-to-five-second send delay; all three choices persist across app and
+  tablet restarts.
 - `COMPACT` immediately compacts the durable conversation. `CLEAR CHAT`
   deletes it and starts fresh without clearing the canvas. `PROMPT` shows the
   exact prompt loaded by the backend; none of these operations has a
@@ -179,7 +184,7 @@ returned to the Responses API before the model's short textual follow-up.
 ```text
 stylus -> native C++ input filter -> scene-graph triangle-strip ink
        -> completed stroke crosses into QML only at pen-up
-       -> normalized strokes -> deferred local persistence -> 5-second timer
+       -> normalized strokes -> deferred local persistence -> selected timer
        -> local Unix socket -> C backend -> PNG page render
        -> OpenAI Responses API + durable Conversation
        -> newest text only -> QML answer panel
@@ -189,7 +194,7 @@ The QML frontend is compiled into `resources.rcc`. A small aarch64 C backend
 uses AppLoad's local `SOCK_SEQPACKET` broker, Cairo, libcurl, json-c, and
 pthreads. The
 network worker never blocks drawing. A new stroke made while a response is in
-flight becomes dirty and starts its own five-second wait after that response
+flight becomes dirty and starts its own selected wait after that response
 finishes.
 
 The native ink item is deliberately compiled into this repository's pinned
@@ -247,7 +252,7 @@ reproducible, checksummed `inkling-VERSION-tatsu.tar.gz` archive.
 ## Deployment procedure
 
 The ordinary command deploys the application bundle and therefore remains
-usable with the Canvas fallback. To activate `0.5.0`'s native renderer, build
+usable with the Canvas fallback. To activate `0.5.1`'s native renderer, build
 both reviewed artifacts and use the combined USB-only deployment:
 
 ```bash
@@ -274,7 +279,8 @@ On another tablet or OS image, verify in order:
 3. STATUS says `INK RENDERER: native scene graph` rather than `QML Canvas
    fallback`.
 4. Stylus drawing latency, palm rejection, erasing, clearing, orientation, and
-   five-second inactivity behavior, including a stroke canceled at an edge.
+   one- and five-second inactivity behavior, including a stroke canceled at an
+   edge.
 5. One live low-reasoning response after each model and tier selection, with
    persistence verified after closing and reopening Inkling.
 6. Persistence across app close, and later across a separately approved reboot.

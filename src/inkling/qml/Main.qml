@@ -46,6 +46,7 @@ Rectangle {
     property bool dirty: false
     property int revision: 0
     property int lastSubmittedRevision: 0
+    property int idleDelaySeconds: 5
     property int partialChanges: 0
     property bool restored: false
     property bool shuttingDown: false
@@ -62,6 +63,7 @@ Rectangle {
             dirty: dirty,
             revision: revision,
             last_submitted_revision: lastSubmittedRevision,
+            send_delay_seconds: idleDelaySeconds,
             surface_width: drawingSurface.width,
             surface_height: drawingSurface.height
         }))
@@ -189,6 +191,8 @@ Rectangle {
             dirty = !!canvas.dirty
             revision = Number(canvas.revision) || 0
             lastSubmittedRevision = Number(canvas.last_submitted_revision) || 0
+            var savedDelay = Math.round(Number(canvas.send_delay_seconds))
+            idleDelaySeconds = savedDelay >= 1 && savedDelay <= 5 ? savedDelay : 5
             latestReply = state.reply || ""
             restored = true
             redraw()
@@ -300,7 +304,7 @@ Rectangle {
         }
     }
 
-    Timer { id: idleTimer; interval: 5000; repeat: false; onTriggered: root.submitIfIdle() }
+    Timer { id: idleTimer; interval: root.idleDelaySeconds * 1000; repeat: false; onTriggered: root.submitIfIdle() }
     Timer { id: persistTimer; interval: 80; repeat: false; onTriggered: root.persistState() }
 
     function addModelVector(contents) {
@@ -609,6 +613,40 @@ Rectangle {
                                 MouseArea {
                                     anchors.fill: parent; enabled: !conversationBusy
                                     onClicked: root.updateSettings(selectedModel, modelData.value)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Item {
+                    width: parent.width; height: 52 * unit
+                    Text {
+                        anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
+                        text: "SEND AFTER (SECONDS)"; color: muted
+                        font.family: "Noto Mono"; font.pixelSize: 14 * unit; font.bold: true
+                    }
+                    Row {
+                        anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                        spacing: 10 * unit
+                        Repeater {
+                            model: [1, 2, 3, 4, 5]
+                            Rectangle {
+                                required property int modelData
+                                width: 66 * unit; height: 44 * unit
+                                color: idleDelaySeconds === modelData ? ink : paper
+                                border.color: ink; border.width: 2 * unit
+                                Text {
+                                    anchors.centerIn: parent; text: String(modelData)
+                                    color: parent.color === ink ? paper : ink
+                                    font.family: "Noto Mono"; font.pixelSize: 14 * unit; font.bold: true
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: {
+                                        idleDelaySeconds = modelData
+                                        persistState()
+                                    }
                                 }
                             }
                         }
