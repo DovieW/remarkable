@@ -17,6 +17,8 @@ Device:
   doctor [options]                Check SSH, compatibility, and companion state
   smoke-test [options]            Verify installed apps without launching them
   runtime verify|restart|recover  Check or safely restore Xovi/AppLoad over USB
+  ui menu|list|apply-defaults     Manage reviewed stock-UI improvements
+  autostart status|install|...    Manage guarded Xovi startup after reboot
 
 Applications:
   build paperboard|paperterm|chat|all  Build tablet application bundles
@@ -48,6 +50,8 @@ case "$command_name" in
       *) printf 'remarkable: runtime target must be verify, restart, or recover\n' >&2; exit 2 ;;
     esac
     ;;
+  ui) exec "$ROOT/scripts/manage-stock-ui.sh" "$@" ;;
+  autostart) exec "$ROOT/scripts/manage-xovi-autostart.sh" "$@" ;;
   build)
     target="${1:-}"; [[ -n "$target" ]] || { usage >&2; exit 2; }; shift
     case "$target" in

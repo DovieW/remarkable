@@ -117,6 +117,8 @@ The command center also exposes the routine device and application workflows:
 ```bash
 scripts/remarkable status --host remarkable-usb
 scripts/remarkable smoke-test --host remarkable-usb
+scripts/remarkable ui menu
+scripts/remarkable autostart status
 scripts/remarkable build all --clean
 scripts/remarkable package --version 2.1.0 --skip-build
 ```
@@ -131,6 +133,8 @@ Key guides:
 - [Recovery](docs/recovery.md)
 - [Backups](docs/backups.md)
 - [Custom software](docs/custom-software.md)
+- [Stock UI improvements](docs/stock-ui.md)
+- [Guarded Xovi startup](docs/xovi-autostart.md)
 - [Paperboard](docs/paperboard.md)
 - [PaperTerm](docs/paperterm.md)
 - [Chat](docs/chat.md)

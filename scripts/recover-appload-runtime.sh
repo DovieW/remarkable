@@ -31,7 +31,13 @@ while (($#)); do
   esac
 done
 
-ssh_options=(-o BatchMode=yes -o ConnectTimeout=10)
+ssh_options=(
+  -o BatchMode=yes
+  -o ConnectTimeout=10
+  -o StrictHostKeyChecking=yes
+  -o PasswordAuthentication=no
+  -o KbdInteractiveAuthentication=no
+)
 identity="$(ssh "${ssh_options[@]}" "$host" \
   'printf "%s|%s|" "$(hostname)" "$(uname -m)"; sed -n '\''s/^IMG_VERSION="\(.*\)"/\1/p'\'' /etc/os-release')"
 IFS='|' read -r platform architecture os_version <<<"$identity"

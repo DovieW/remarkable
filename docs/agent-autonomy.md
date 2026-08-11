@@ -129,5 +129,9 @@ Do not batch a second change behind an unverified first change. The check must
 confirm that `xochitl` is active through Xovi, the Xovi message broker exists,
 Paperboard, PaperTerm, and Chat remain registered under AppLoad, and `/`
 remains read-only. A copied bundle or successful backend self-test is not
-sufficient. Xovi/AppLoad restarts require physical USB so that Wi-Fi or
-Tailscale failure cannot remove the repair path.
+sufficient. Manual, deployment, and repair restarts require physical USB so
+that Wi-Fi or Tailscale failure cannot remove the repair path. The
+owner-approved guarded boot service documented in
+[xovi-autostart.md](xovi-autostart.md) is the only exception: it is OS-pinned,
+bounded, verifies the invariant locally, and rolls back to stock `xochitl` on
+failure.

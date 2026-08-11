@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "reviewed_at": "2026-08-11",
+  "status": "tested",
+  "vellum_registry_commit": "ad442c963c918a0e14e384963a52b62aa5e76495",
+  "device": {
+    "platform": "imx93-tatsu",
+    "architecture": "aarch64",
+    "os": "3.27.3.0"
+  },
+  "packages": [
+    {
+      "id": "battery-percentage",
+      "version": "1.0.0-r0",
+      "group": "core",
+      "default_enabled": true,
+      "label": "Battery percentage",
+      "description": "Show the percentage beside the stock battery icon."
+    },
+    {
+      "id": "fix-battery-indicator",
+      "version": "1.0.1-r2",
+      "group": "core",
+      "default_enabled": true,
+      "label": "Battery refresh fix",
+      "description": "Refresh the battery icon correctly after sleep and charging."
+    },
+    {
+      "id": "ghostbuster",
+      "version": "1.0.0-r3",
+      "group": "core",
+      "default_enabled": true,
+      "label": "Five-finger refresh",
+      "description": "Perform a full display refresh with a five-finger tap."
+    },
+    {
+      "id": "quicksettings-screenshot",
+      "version": "2.0.0-r5",
+      "group": "core",
+      "default_enabled": true,
+      "label": "Screenshot button",
+      "description": "Add a screenshot action to stock Quick Settings."
+    },
+    {
+      "id": "fix-appload-rotation",
+      "version": "1.0.1-r1",
+      "group": "core",
+      "default_enabled": true,
+      "label": "AppLoad rotation fix",
+      "description": "Correct AppLoad application rotation on OS 3.27."
+    },
+    {
+      "id": "force-koreader-landscape",
+      "version": "1.0.2-r0",
+      "group": "core",
+      "default_enabled": true,
+      "label": "KOReader landscape fix",
+      "description": "Keep KOReader aligned with the current screen aspect ratio."
+    },
+    {
+      "id": "dock-buttons",
+      "version": "1.0.0-r0",
+      "group": "convenience",
+      "default_enabled": true,
+      "label": "Home dock shortcuts",
+      "description": "Add My Files, Favorites, Tags, and Trash shortcuts to the home dock."
+    },
+    {
+      "id": "nav-history",
+      "version": "1.1.0-r0",
+      "group": "convenience",
+      "default_enabled": true,
+      "label": "Page navigation history",
+      "description": "Add Back and Forward navigation through visited pages."
+    },
+    {
+      "id": "sort-templates-recent",
+      "version": "1.0.0-r0",
+      "group": "convenience",
+      "default_enabled": true,
+      "label": "Recent templates first",
+      "description": "Sort the stock template selector by recent use."
+    },
+    {
+      "id": "quicksettings-timer",
+      "version": "1.0.0-r0",
+      "group": "convenience",
+      "default_enabled": true,
+      "label": "Quick Settings timer",
+      "description": "Add a countdown timer and stopwatch to Quick Settings."
+    },
+    {
+      "id": "touch-lock",
+      "version": "1.0.2-r3",
+      "group": "convenience",
+      "default_enabled": true,
+      "label": "Document touch lock",
+      "description": "Add a toolbar control that ignores page touches while preserving pen input."
+    }
+  ]
+}

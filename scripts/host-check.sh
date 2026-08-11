@@ -71,6 +71,11 @@ grep -Fq "backend/entry /tmp/chat.sock" scripts/install-paperboard-tablet-contro
 grep -Fq 'for socket in paperboard canvas paperterm chat' scripts/install-paperboard-tablet-control.sh
 grep -Fq '/home/root/xovi/scripts/post-start/50-paperboard-private-ssh.sh' \
   scripts/install-paperboard-tailscale-service.sh
+grep -Fq "$xovi_start_path" deploy/tablet/xovi-autostart-activate.sh
+grep -Fq '/home/root/xovi/stock' deploy/tablet/xovi-autostart-activate.sh
+grep -Fq 'remarkable-xovi-autostart.service' scripts/manage-xovi-autostart.sh
+grep -Fq 'verify-appload-runtime.sh' scripts/manage-stock-ui.sh
+node -e 'const d=require("./config/stock-ui.json");if(d.device.os!=="3.27.3.0"||!d.packages.length||d.packages.some(p=>!p.id||!p.version))process.exit(1)'
 grep -Fq 'paperboard-tailscale-health.timer' deploy/tablet/paperboard-private-ssh-activate.sh
 if rg -F '/etc/systemd/system' scripts/install-paperboard-tailscale-service.sh \
     deploy/tablet/paperboard-private-ssh-*.sh; then

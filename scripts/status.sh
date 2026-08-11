@@ -11,7 +11,9 @@ elif (($#)); then
   exit 2
 fi
 
-ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" '
+ssh -o BatchMode=yes -o ConnectTimeout=10 \
+  -o StrictHostKeyChecking=yes -o PasswordAuthentication=no \
+  -o KbdInteractiveAuthentication=no "$host" '
   printf "%s\n" "[device]"
   printf "hostname="
   hostname

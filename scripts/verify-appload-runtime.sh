@@ -56,7 +56,13 @@ done
 ((wait_seconds <= 120)) || die '--wait cannot exceed 120 seconds'
 command -v ssh >/dev/null || die 'ssh is required'
 
-ssh_options=(-o BatchMode=yes -o ConnectTimeout=5)
+ssh_options=(
+  -o BatchMode=yes
+  -o ConnectTimeout=5
+  -o StrictHostKeyChecking=yes
+  -o PasswordAuthentication=no
+  -o KbdInteractiveAuthentication=no
+)
 deadline=$((SECONDS + wait_seconds))
 while :; do
   if ssh "${ssh_options[@]}" "$host" sh -s -- \

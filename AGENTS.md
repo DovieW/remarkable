@@ -40,8 +40,11 @@ Read this file completely before interacting with a tablet.
     Xovi-injected, the Xovi message broker exists, AppLoad applications remain
     installed, and the root filesystem is read-only. A successful file copy is
     not a successful deployment. Repair or roll back immediately if this check
-    fails. Restart Xovi/AppLoad only through physical USB so a network-service
-    failure cannot remove the recovery path.
+    fails. Manual, deployment, and repair restarts of Xovi/AppLoad happen only
+    through physical USB so a network-service failure cannot remove the
+    recovery path. The sole non-USB exception is the owner-approved guarded
+    boot service in `docs/xovi-autostart.md`; it is OS-pinned, bounded, verifies
+    the core invariant locally, and returns to stock `xochitl` on failure.
 
 ## Trust order
 
@@ -165,7 +168,9 @@ On the tested Paper Pure image, `/etc` is a volatile overlay. Do not treat
 custom files in `/etc/systemd/system` as durable. Lifecycle-managed services
 must keep their reviewed source under encrypted `/home` and be recreated by a
 documented Xovi hook. Xovi itself remains tethered unless boot integration has
-been explicitly reviewed and tested for the current firmware.
+been explicitly requested by the owner, reviewed, and tested for the current
+firmware. The only repository-supported persistent path is documented in
+`docs/xovi-autostart.md`.
 
 ### 7. Paperboard handoff
 

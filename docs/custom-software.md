@@ -15,6 +15,8 @@ July 14, 2026. It was verified against reMarkable OS image `3.27.3.0` on the
 | AppLoad | `0.5.3-r1` | Application launcher inside the stock UI |
 | KOReader | `2026.03-r4` | E-book and document reader |
 | PaperTerm | repository build | Native PTY terminal for reviewed SSH profiles |
+| Stock UI profile | 11 pinned Vellum packages | Small stock-interface fixes and controls |
+| Guarded Xovi startup | repository build | Verified Xovi/AppLoad activation after reboot |
 
 Vellum recognizes the virtual device packages `rmppure`, `aarch64`, and
 `remarkable-os=3.27.3.0`. AppLoad's package constraint allows reMarkable OS
@@ -86,6 +88,12 @@ scripts/status.sh
 
 The expected `xochitl-mode` is `xovi-appload`. The root filesystem should be
 mounted read-only, and `xochitl` should be active.
+
+The reviewed stock-interface package profile and its `fzf` manager are
+documented in [stock-ui.md](stock-ui.md). Optional owner-approved startup of
+Xovi after reboot is documented separately in
+[xovi-autostart.md](xovi-autostart.md); all other restart and recovery work
+remains restricted to physical USB.
 
 ## Temporarily return to the stock UI
 

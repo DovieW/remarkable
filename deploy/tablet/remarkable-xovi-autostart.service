@@ -1,0 +1,15 @@
+[Unit]
+Description=Start and verify Xovi/AppLoad on reMarkable Paper Pure
+After=home.mount xochitl.service
+Requires=home.mount
+Wants=xochitl.service
+ConditionPathExists=/home/root/.local/share/remarkable-xovi-autostart/activate
+
+[Service]
+Type=oneshot
+ExecStart=/home/root/.local/share/remarkable-xovi-autostart/activate
+RemainAfterExit=yes
+TimeoutStartSec=150
+
+[Install]
+WantedBy=multi-user.target

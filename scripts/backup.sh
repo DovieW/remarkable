@@ -66,7 +66,13 @@ for command_name in ssh tar gzip sha256sum mktemp; do
   command -v "$command_name" >/dev/null || die "required command not found: $command_name"
 done
 
-ssh_options=(-o BatchMode=yes -o ConnectTimeout=10)
+ssh_options=(
+  -o BatchMode=yes
+  -o ConnectTimeout=10
+  -o StrictHostKeyChecking=yes
+  -o PasswordAuthentication=no
+  -o KbdInteractiveAuthentication=no
+)
 
 ssh "${ssh_options[@]}" "$host" 'test "$(id -u)" = 0' \
   || die "key-authenticated root SSH failed for $host"
