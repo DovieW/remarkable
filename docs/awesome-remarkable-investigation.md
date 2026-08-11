@@ -317,6 +317,52 @@ scripts/remarkable autostart uninstall
 See [guarded Xovi startup](xovi-autostart.md) for installation, OS-update, and
 recovery details.
 
+## Application follow-up
+
+The owner subsequently clarified that the goal also included genuinely new
+tablet applications, not only stock-interface improvements. The current
+Vellum registry was screened again for packages that explicitly offered an
+`aarch64` build and AppLoad integration. Three applications were selected:
+
+| Application | Selected version | Decision and observed result |
+| --- | --- | --- |
+| [Puzzles](https://github.com/rmkit-dev/remarkable_puzzles) | `0.2.4-r4` | Installed from Vellum. Its Simon Tatham puzzle-selection grid rendered correctly on Paper Pure. |
+| [NetSurf](https://github.com/MaicroNotHard/netsurf-reMarkable) | `0.5.0-r1` | Installed from Vellum. The local welcome page and browser controls rendered correctly. It is intended for simple or mostly static sites rather than modern JavaScript-heavy web applications. Live browsing was not tested because the tablet had no Wi-Fi/DNS connectivity during installation. |
+| [reMarkdown](https://github.com/esclee/reMarkdown) | `0.1.0-r0` | Installed from Vellum. Its selector and virtual keyboard rendered, and a controlled close ended normally without restarting `xochitl`. Upstream's rare close-crash warning still applies. |
+
+The packages were installed only after another checksum-verified backup. The
+exact official Vellum artifacts were downloaded on the host because tablet
+DNS was temporarily unavailable, matched against the signed registry sizes,
+hashed, transferred over physical USB, and signature-verified by Vellum before
+installation. [`config/vellum-apps.json`](../config/vellum-apps.json) pins the
+registry commit, package versions, AppLoad identifiers, and artifact hashes.
+No untrusted-package override was used.
+
+Puzzles and NetSurf use Vellum's generic `launcher` dependency. Satisfying it
+required AppLoad packaging revision `0.5.3-r3`; the upstream AppLoad `0.5.3`
+binary artifacts themselves were unchanged. The package transaction did,
+however, restore upstream `appload.so` over the repository's reviewed
+root-only launch adapter. The launch test caught that regression, and the
+checksum-matching adapter was restored before application verification.
+
+Three older discoveries were considered but not installed:
+
+- [Harmony](https://rmkit.dev/apps/harmony) remains an appealing procedural
+  drawing and layered sketching application, but its documented build and
+  installation route targets the older 32-bit rmkit/Toltec stack. It needs an
+  `aarch64` AppLoad port and Paper Pure input/display testing.
+- [ReBook](https://github.com/fsniper/ReBook) remains a useful potential
+  Standard Ebooks storefront for KOReader. Its released frontend and backend
+  are 32-bit ARM, it has no Vellum package, and it needs an AppLoad port. Its
+  current Standard Ebooks search and download selectors still matched the live
+  site during the investigation.
+- [Keywriter](https://github.com/dps/remarkable-keywriter) was rejected because
+  it requires the legacy stop-`xochitl` workflow and is functionally
+  superseded by the AppLoad-native reMarkdown implementation.
+
+Application use, update, removal, and recovery notes are recorded in
+[custom software](custom-software.md).
+
 ## Other repository changes that followed from the audit
 
 The investigation also exposed two local safety gaps:
@@ -355,10 +401,16 @@ Evidence gathered before completion included:
   all passed; and
 - the narrow commit was pushed to `main` with a clean synchronized worktree.
 
+The application follow-up separately verified exact installed versions,
+AppLoad manifests and executables, an application launch and authenticated
+visual capture for each of the three additions, a normal reMarkdown close,
+and the complete Xovi/AppLoad invariant after every tablet-changing step.
+
 The supported outcome is deliberately narrow: stock `xochitl` remains the UI,
 Vellum remains the package authority, AppLoad remains the launcher, and the
-new service only restores the reviewed Xovi/AppLoad layer after boot. The
-deferred projects above remain ideas, not partially installed experiments.
+new service only restores the reviewed Xovi/AppLoad layer after boot. Puzzles,
+NetSurf, and reMarkdown are installed AppLoad applications. Harmony and ReBook
+remain porting ideas, not partially installed experiments.
 
 ## Reassessment triggers
 

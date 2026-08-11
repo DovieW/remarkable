@@ -59,6 +59,16 @@ exit 0
 __REMOTE__
 #!/bin/sh
 set -eu
+app_root=/home/root/xovi/exthome/appload
+
+manifest_id() {
+  manifest=$1
+  fallback=$2
+  id=$(sed -n 's/^[[:space:]]*"id"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9._:-][A-Za-z0-9._:-]*\)".*/\1/p' "$manifest" | sed -n '1p')
+  case "$id" in ''|*[!A-Za-z0-9._:-]*) id=$fallback;; esac
+  printf '%s\n' "$id"
+}
+
 command=${SSH_ORIGINAL_COMMAND:-}
 set -- $command
 test "${1:-}" = paperboard-control || { echo '{"error":"invalid command"}'; exit 1; }
@@ -77,9 +87,13 @@ case "$action" in
     ;;
   apps)
     printf '{"apps":['; first=true
-    for manifest in /home/root/xovi/exthome/appload/*/manifest.json; do
+    for manifest in "$app_root"/*/manifest.json "$app_root"/*/external.manifest.json; do
       test -f "$manifest" || continue
-      id=${manifest%/manifest.json}; id=${id##*/}
+      directory=${manifest%/*}; directory=${directory##*/}
+      case "$manifest" in
+        */external.manifest.json) id=external::$directory ;;
+        *) id=$(manifest_id "$manifest" "$directory") ;;
+      esac
       $first || printf ','; first=false
       printf '"%s"' "$id"
     done
@@ -88,7 +102,22 @@ case "$action" in
   launch)
     case "$argument" in ''|*[!A-Za-z0-9._:-]*) echo '{"error":"invalid app id"}'; exit 1;; esac
     test "$argument" != paperterm || { echo '{"error":"PaperTerm must be launched physically on the tablet"}'; exit 1; }
-    test -f "/home/root/xovi/exthome/appload/$argument/manifest.json" || test -f "/home/root/xovi/exthome/appload/${argument#external::}/external.manifest.json" || { echo '{"error":"app is not installed"}'; exit 1; }
+    installed=false
+    case "$argument" in
+      external::*) test -f "$app_root/${argument#external::}/external.manifest.json" && installed=true ;;
+      *)
+        test -f "$app_root/$argument/manifest.json" && installed=true
+        if ! $installed; then
+          for manifest in "$app_root"/*/manifest.json; do
+            test -f "$manifest" || continue
+            test "$(manifest_id "$manifest" "")" = "$argument" || continue
+            installed=true
+            break
+          done
+        fi
+        ;;
+    esac
+    $installed || { echo '{"error":"app is not installed"}'; exit 1; }
     request_dir=/run/paperboard-appload
     test -d "$request_dir" || { echo '{"error":"reviewed AppLoad control adapter is not active"}'; exit 1; }
     test "$(stat -c %a "$request_dir")" = 700 || { echo '{"error":"unsafe AppLoad request directory mode"}'; exit 1; }
@@ -99,7 +128,7 @@ case "$action" in
     printf '{"queued":true,"app":"%s"}\n' "$argument"
     ;;
   return)
-    for socket in paperboard canvas paperterm chat; do
+    for socket in paperboard canvas paperterm chat reMarkdown; do
       ps | awk -v target="backend/entry /tmp/$socket.sock" 'index($0, target) { print $1 }' \
         | while IFS= read -r pid; do
             case "$pid" in ''|*[!0-9]*) continue;; esac

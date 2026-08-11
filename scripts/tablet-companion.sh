@@ -49,15 +49,9 @@ REMOTE
     ssh "${ssh_options[@]}" "$host" sh -s <<'REMOTE'
 set -eu
 test "$(hostname)" = imx93-tatsu && test "$(uname -m)" = aarch64
-printf '{"apps":['
-first=true
-for manifest in /home/root/xovi/exthome/appload/*/manifest.json; do
-  test -f "$manifest" || continue
-  id=${manifest%/manifest.json}; id=${id##*/}
-  $first || printf ','; first=false
-  printf '"%s"' "$id"
-done
-printf ']}\n'
+SSH_ORIGINAL_COMMAND='paperboard-control apps'
+export SSH_ORIGINAL_COMMAND
+exec /home/root/.local/bin/paperboard-control
 REMOTE
     ;;
   launch)

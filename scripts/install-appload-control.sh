@@ -18,7 +18,17 @@ readonly remote=/home/root/xovi/extensions.d/appload.so
 ssh -o BatchMode=yes -- "$host" 'test "$(hostname)" = imx93-tatsu && test "$(uname -m)" = aarch64'
 test -f "$artifact" || { echo "build the reviewed adapter first" >&2; exit 1; }
 test -f "$checksum" || { echo "adapter checksum is missing" >&2; exit 1; }
-sha256sum -c "$checksum"
+read -r expected_checksum _ < "$checksum"
+[[ "$expected_checksum" =~ ^[0-9a-f]{64}$ ]] || {
+  echo "adapter checksum file is invalid" >&2
+  exit 1
+}
+actual_checksum="$(sha256sum "$artifact" | awk '{print $1}')"
+[[ "$actual_checksum" == "$expected_checksum" ]] || {
+  echo "adapter checksum verification failed" >&2
+  exit 1
+}
+printf '%s: OK\n' "$artifact"
 file "$artifact" | grep -q 'ELF 64-bit.*ARM aarch64' || {
   echo "adapter is not an aarch64 ELF shared object" >&2
   exit 1

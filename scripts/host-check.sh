@@ -29,6 +29,7 @@ const routes = registry.map((item) => `${item.method} ${item.path}`);
 if (new Set(routes).size !== routes.length) throw new Error("duplicate operation method/path");
 for (const path of [
   "config/compatibility.json",
+  "config/vellum-apps.json",
   "src/paperboard/packaging/manifest.json",
   "src/paperterm/packaging/manifest.json",
   "src/chat/packaging/manifest.json",
@@ -36,6 +37,12 @@ for (const path of [
 const compatibility = JSON.parse(fs.readFileSync("config/compatibility.json", "utf8"));
 if (!compatibility.approved_os || !Object.keys(compatibility.approved_os).length) {
   throw new Error("no approved OS release");
+}
+const vellumApps = JSON.parse(fs.readFileSync("config/vellum-apps.json", "utf8"));
+if (vellumApps.device.os !== "3.27.3.0" || vellumApps.launcher.version !== "0.5.3-r3" ||
+    vellumApps.packages.length !== 3 || vellumApps.packages.some((item) =>
+      !item.id || !item.version || !/^[0-9a-f]{64}$/.test(item.artifact_sha256))) {
+  throw new Error("reviewed Vellum application manifest is invalid");
 }
 for (const path of [
   "src/paperboard/packaging/icon.svg",
@@ -68,7 +75,9 @@ grep -Fq 'restart-appload-runtime.sh' scripts/deploy-chat.sh
 grep -Fq 'verify-appload-runtime.sh' scripts/deployment-summary.sh
 grep -Fq "backend/entry /tmp/chat.sock" scripts/tablet-companion.sh
 grep -Fq "backend/entry /tmp/chat.sock" scripts/install-paperboard-tablet-control.sh
-grep -Fq 'for socket in paperboard canvas paperterm chat' scripts/install-paperboard-tablet-control.sh
+grep -Fq 'for socket in paperboard canvas paperterm chat reMarkdown' scripts/install-paperboard-tablet-control.sh
+grep -Fq 'external.manifest.json' scripts/install-paperboard-tablet-control.sh
+grep -Fq 'manifest_id' scripts/install-paperboard-tablet-control.sh
 grep -Fq '/home/root/xovi/scripts/post-start/50-paperboard-private-ssh.sh' \
   scripts/install-paperboard-tailscale-service.sh
 grep -Fq "$xovi_start_path" deploy/tablet/xovi-autostart-activate.sh

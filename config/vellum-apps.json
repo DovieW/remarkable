@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "reviewed_at": "2026-08-11",
+  "status": "tested",
+  "vellum_registry_commit": "ad442c963c918a0e14e384963a52b62aa5e76495",
+  "device": {
+    "platform": "imx93-tatsu",
+    "architecture": "aarch64",
+    "os": "3.27.3.0"
+  },
+  "launcher": {
+    "id": "appload",
+    "version": "0.5.3-r3",
+    "artifact_sha256": "ede4e6778139225a0e5b5e041e3e8f41ccf5c7cfbeda399706091dc4eb28948d",
+    "notes": "Packaging revision that declares the launcher virtual capability; the upstream 0.5.3 executable payload is unchanged."
+  },
+  "packages": [
+    {
+      "id": "puzzles",
+      "version": "0.2.4-r4",
+      "artifact_sha256": "85658c1cff0ac8108b4df23ffcf103ffd9f58c5f79f82639bdacd11e45a25225",
+      "appload_id": "external::puzzles",
+      "directory": "puzzles",
+      "description": "Simon Tatham's portable puzzle collection."
+    },
+    {
+      "id": "netsurf",
+      "version": "0.5.0-r1",
+      "artifact_sha256": "369d4ff779a6c0a31440dc3e5de675345218cc337e237a6e2027a2cdf51f7fde",
+      "appload_id": "external::netsurf",
+      "directory": "netsurf",
+      "description": "Lightweight web browser for simple and mostly static sites."
+    },
+    {
+      "id": "remarkdown",
+      "version": "0.1.0-r0",
+      "artifact_sha256": "b113c13af85620dabafafe308a54623b7af1dad3c91f4bcb8f9318f2c11436a0",
+      "appload_id": "reMarkdown",
+      "directory": "rmd",
+      "description": "AppLoad-native Markdown editor with virtual and external keyboard support."
+    }
+  ]
+}
