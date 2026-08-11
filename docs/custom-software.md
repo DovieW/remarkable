@@ -18,7 +18,7 @@ reMarkable OS image `3.27.3.0` on the `aarch64`/`rmppure` platform.
 | NetSurf | `0.5.0-r1` | Lightweight browser for simple and mostly static sites |
 | reMarkdown | `0.1.0-r0` | Plain-text Markdown editor with an on-screen keyboard |
 | PaperTerm | repository build | Native PTY terminal for reviewed SSH profiles |
-| Inkling | `0.1.3` repository build | Handwritten OpenAI conversation with one visible reply |
+| Inkling | `0.2.0` repository build | Handwritten OpenAI conversation with one visible reply |
 | Stock UI profile | 11 pinned Vellum packages | Small stock-interface fixes and controls |
 | Guarded Xovi startup | repository build | Verified Xovi/AppLoad activation after reboot |
 

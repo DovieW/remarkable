@@ -28,7 +28,7 @@ Rectangle {
     property bool dirty: false
     property int revision: 0
     property int lastSubmittedRevision: 0
-    property bool clearArmed: false
+    property int partialChanges: 0
     property bool restored: false
     property bool shuttingDown: false
 
@@ -48,7 +48,15 @@ Rectangle {
             surface_height: drawingSurface.height
         }))
     }
-    function redraw() { inkCanvas.requestPaint(); ghostBuster.forceClearNow("inkling canvas") }
+    function fullRefresh(reason) {
+        partialChanges = 0
+        ghostBuster.forceClearNow(reason)
+    }
+    function visualChanged() {
+        partialChanges += 1
+        if (partialChanges >= 7) fullRefresh("inkling drawing cadence")
+    }
+    function redraw() { inkCanvas.requestPaint(); fullRefresh("inkling canvas") }
     function armIdle() {
         idleTimer.stop()
         if (!shuttingDown && dirty && hasMarks() && !busy) idleTimer.start()
@@ -56,6 +64,7 @@ Rectangle {
     function noteChanged() {
         revision += 1
         dirty = true
+        visualChanged()
         persistState()
     }
     function submitIfIdle() {
@@ -68,6 +77,7 @@ Rectangle {
         dirty = false
         persistState()
         endpoint.sendMessage(2, String(submittedRevision))
+        fullRefresh("inkling submission")
     }
     function clearPage() {
         strokes = []
@@ -75,7 +85,6 @@ Rectangle {
         dirty = false
         revision += 1
         lastSubmittedRevision = revision
-        clearArmed = false
         idleTimer.stop()
         persistState()
         redraw()
@@ -105,7 +114,7 @@ Rectangle {
         busy = false
         statusError = false
         statusText = ""
-        ghostBuster.forceClearNow("inkling response")
+        fullRefresh("inkling response")
         persistState()
         armIdle()
     }
@@ -113,7 +122,6 @@ Rectangle {
         if (shuttingDown) return
         shuttingDown = true
         idleTimer.stop()
-        clearTimer.stop()
         persistState()
         endpoint.terminate()
     }
@@ -131,11 +139,50 @@ Rectangle {
                 root.statusError = true
                 root.persistState()
             }
+            else if (type === 105) root.clearPage()
+            else if (type === 106) root.addModelVector(contents)
         }
     }
 
     Timer { id: idleTimer; interval: 5000; repeat: false; onTriggered: root.submitIfIdle() }
-    Timer { id: clearTimer; interval: 3000; repeat: false; onTriggered: root.clearArmed = false }
+
+    function addModelVector(contents) {
+        try {
+            var drawing = JSON.parse(contents)
+            var quadrants = {
+                top_left: { x: 0.04, y: 0.04 },
+                top_right: { x: 0.54, y: 0.04 },
+                bottom_left: { x: 0.04, y: 0.54 },
+                bottom_right: { x: 0.54, y: 0.54 }
+            }
+            var origin = quadrants[drawing.quadrant]
+            if (!origin || !drawing.paths || drawing.paths.length < 1) return
+            var rows = strokes.slice(0)
+            for (var pathIndex = 0; pathIndex < drawing.paths.length && pathIndex < 8 && rows.length < 256; pathIndex++) {
+                var source = drawing.paths[pathIndex]
+                if (!source || source.length < 1) continue
+                var points = []
+                for (var pointIndex = 0; pointIndex < source.length && pointIndex < 64; pointIndex++) {
+                    var point = source[pointIndex]
+                    var localX = Math.max(0, Math.min(1, Number(point.x)))
+                    var localY = Math.max(0, Math.min(1, Number(point.y)))
+                    points.push({ x: origin.x + localX * 0.42, y: origin.y + localY * 0.42 })
+                }
+                if (points.length > 0) rows.push({ tool: "pen", points: points })
+            }
+            strokes = rows
+            currentStroke = null
+            revision += 1
+            dirty = false
+            lastSubmittedRevision = revision
+            persistState()
+            inkCanvas.requestPaint()
+            fullRefresh("inkling model drawing")
+        } catch (error) {
+            statusError = true
+            statusText = "drawing could not be placed"
+        }
+    }
 
     DisplayMethodArea { anchors.fill: parent; displayMethod: DisplayMethodArea.Content }
 
@@ -159,10 +206,10 @@ Rectangle {
         Row {
             anchors.centerIn: parent; spacing: 10 * unit
             Repeater {
-                model: ["PEN", "ERASER", clearArmed ? "CLEAR?" : "CLEAR"]
+                model: ["PEN", "ERASER", "CLEAR", "SIDEBAR"]
                 Rectangle {
                     required property string modelData
-                    width: modelData === "CLEAR?" ? 112 * unit : 104 * unit
+                    width: modelData === "SIDEBAR" ? 118 * unit : 104 * unit
                     height: 44 * unit
                     color: ((modelData === "PEN" && activeTool === "pen") || (modelData === "ERASER" && activeTool === "eraser") || toolTap.pressed) ? ink : paper
                     border.color: ink; border.width: 2 * unit
@@ -170,10 +217,10 @@ Rectangle {
                     MouseArea {
                         id: toolTap; anchors.fill: parent
                         onClicked: {
-                            if (modelData === "PEN") { activeTool = "pen"; clearArmed = false }
-                            else if (modelData === "ERASER") { activeTool = "eraser"; clearArmed = false }
-                            else if (clearArmed) root.clearPage()
-                            else { clearArmed = true; clearTimer.restart() }
+                            if (modelData === "PEN") activeTool = "pen"
+                            else if (modelData === "ERASER") activeTool = "eraser"
+                            else if (modelData === "CLEAR") root.clearPage()
+                            else { replyOnRight = !replyOnRight; Qt.callLater(root.redraw) }
                             persistState()
                         }
                     }
@@ -190,7 +237,7 @@ Rectangle {
         }
         Rectangle {
             id: exitButton
-            anchors.right: parent.right; anchors.rightMargin: 180 * unit; anchors.verticalCenter: parent.verticalCenter
+            anchors.right: parent.right; anchors.rightMargin: 16 * unit; anchors.verticalCenter: parent.verticalCenter
             width: 82 * unit; height: 44 * unit
             color: exitTap.pressed ? paper : ink; border.color: ink; border.width: 2 * unit
             Text { anchors.centerIn: parent; text: "EXIT"; color: parent.color === ink ? paper : ink; font.family: "Noto Mono"; font.pixelSize: 13 * unit; font.bold: true }
@@ -238,7 +285,6 @@ Rectangle {
             preventStealing: true
             onPressed: function(mouse) {
                 idleTimer.stop()
-                clearArmed = false
                 currentStroke = { tool: activeTool, points: [{ x: mouse.x / width, y: mouse.y / height }] }
                 inkCanvas.requestPaint()
             }
@@ -284,16 +330,9 @@ Rectangle {
         border.color: line
         border.width: 2 * unit
 
-        Rectangle {
-            anchors.top: parent.top; anchors.right: parent.right; anchors.margins: 12 * unit
-            width: 48 * unit; height: 40 * unit; color: layoutTap.pressed ? ink : paper; border.color: ink; border.width: 2 * unit
-            Text { anchors.centerIn: parent; text: replyOnRight ? "↓" : "→"; color: parent.color === ink ? paper : ink; font.pixelSize: 23 * unit; font.bold: true }
-            MouseArea { id: layoutTap; anchors.fill: parent; onClicked: { replyOnRight = !replyOnRight; persistState(); Qt.callLater(root.redraw) } }
-        }
         Flickable {
             anchors.fill: parent
             anchors.margins: 24 * unit
-            anchors.rightMargin: 74 * unit
             contentWidth: width
             contentHeight: Math.max(height, responseText.paintedHeight)
             clip: true

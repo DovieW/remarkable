@@ -1,0 +1,14 @@
+diff --git a/xovi/make.sh b/xovi/make.sh
+index 9e6e12a..a3c76b0 100755
+--- a/xovi/make.sh
++++ b/xovi/make.sh
+@@ -7,7 +7,8 @@ mkdir temporary
+ cp -rv ../src temporary
+ cp -rv template/* temporary/
+
+-rcc --no-compress -g cpp ../resources/resources.qrc | sed '/#ifdef _MSC_VER/,/#endif/d' | sed -n '/#ifdef/q;p' > temporary/resources.cpp
++rcc --no-compress -g cpp ../resources/resources.qrc > temporary/resources.full.cpp
++sed '/#ifdef _MSC_VER/,/#endif/d' temporary/resources.full.cpp | sed -n '/#ifdef/q;p' > temporary/resources.cpp
+
+ cd temporary
+ python3 "$XOVI_REPO/util/xovigen.py" -o xovi.cpp -H xovi.h appload.xovi

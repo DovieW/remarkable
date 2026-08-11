@@ -40,12 +40,16 @@
 #define MSG_REPLY 102U
 #define MSG_STATUS 103U
 #define MSG_ERROR 104U
+#define MSG_CLEAR_CANVAS 105U
+#define MSG_DRAW_VECTOR 106U
 #define MSG_SYSTEM_TERMINATE UINT32_MAX
 #define MSG_SYSTEM_NEW_COORDINATOR (UINT32_MAX - 1U)
 
 struct header { uint32_t type; uint32_t length; };
 struct buffer { char *data; size_t length; size_t capacity; };
 struct worker_input { unsigned long revision; int reset_only; };
+enum action_type { ACTION_NONE, ACTION_CLEAR, ACTION_DRAW };
+struct model_action { enum action_type type; char *call_id; char *drawing; };
 
 static int socket_fd = -1;
 static volatile int stopping = 0;
@@ -383,7 +387,7 @@ static int finish_pending_reset(const char *key) {
     return 1;
 }
 
-static json_object *tool_definition(void) {
+static json_object *forget_tool_definition(void) {
     json_object *tool = json_object_new_object();
     json_object *parameters = json_object_new_object();
     json_object *properties = json_object_new_object();
@@ -398,6 +402,72 @@ static json_object *tool_definition(void) {
     json_object_object_add(line, "maxLength", json_object_new_int(1000));
     json_object_object_add(properties, "final_line", line);
     json_object_array_add(required, json_object_new_string("final_line"));
+    json_object_object_add(parameters, "type", json_object_new_string("object"));
+    json_object_object_add(parameters, "properties", properties);
+    json_object_object_add(parameters, "required", required);
+    json_object_object_add(parameters, "additionalProperties", json_object_new_boolean(0));
+    json_object_object_add(tool, "parameters", parameters);
+    return tool;
+}
+
+static json_object *clear_tool_definition(void) {
+    json_object *tool = json_object_new_object();
+    json_object *parameters = json_object_new_object();
+    json_object_object_add(tool, "type", json_object_new_string("function"));
+    json_object_object_add(tool, "name", json_object_new_string("clear_canvas"));
+    json_object_object_add(tool, "description", json_object_new_string("Clear every mark from the current canvas while preserving the conversation and latest reply."));
+    json_object_object_add(tool, "strict", json_object_new_boolean(1));
+    json_object_object_add(parameters, "type", json_object_new_string("object"));
+    json_object_object_add(parameters, "properties", json_object_new_object());
+    json_object_object_add(parameters, "required", json_object_new_array());
+    json_object_object_add(parameters, "additionalProperties", json_object_new_boolean(0));
+    json_object_object_add(tool, "parameters", parameters);
+    return tool;
+}
+
+static json_object *draw_tool_definition(void) {
+    static const char *quadrant_names[] = {"top_left", "top_right", "bottom_left", "bottom_right"};
+    json_object *tool = json_object_new_object(), *parameters = json_object_new_object();
+    json_object *properties = json_object_new_object(), *required = json_object_new_array();
+    json_object *quadrant = json_object_new_object(), *quadrant_enum = json_object_new_array();
+    json_object *paths = json_object_new_object(), *path = json_object_new_object();
+    json_object *point = json_object_new_object(), *point_properties = json_object_new_object();
+    json_object *point_required = json_object_new_array(), *x = json_object_new_object(), *y = json_object_new_object();
+    size_t index;
+    json_object_object_add(tool, "type", json_object_new_string("function"));
+    json_object_object_add(tool, "name", json_object_new_string("draw_vector"));
+    json_object_object_add(tool, "description", json_object_new_string("Add a small vector drawing to one named quadrant. Coordinates are normalized from 0 to 1 within that quadrant; separate paths create separate pen strokes."));
+    json_object_object_add(tool, "strict", json_object_new_boolean(1));
+    json_object_object_add(quadrant, "type", json_object_new_string("string"));
+    for (index = 0; index < sizeof(quadrant_names) / sizeof(quadrant_names[0]); index++)
+        json_object_array_add(quadrant_enum, json_object_new_string(quadrant_names[index]));
+    json_object_object_add(quadrant, "enum", quadrant_enum);
+    json_object_object_add(x, "type", json_object_new_string("number"));
+    json_object_object_add(x, "minimum", json_object_new_double(0.0));
+    json_object_object_add(x, "maximum", json_object_new_double(1.0));
+    json_object_object_add(y, "type", json_object_new_string("number"));
+    json_object_object_add(y, "minimum", json_object_new_double(0.0));
+    json_object_object_add(y, "maximum", json_object_new_double(1.0));
+    json_object_object_add(point_properties, "x", x);
+    json_object_object_add(point_properties, "y", y);
+    json_object_array_add(point_required, json_object_new_string("x"));
+    json_object_array_add(point_required, json_object_new_string("y"));
+    json_object_object_add(point, "type", json_object_new_string("object"));
+    json_object_object_add(point, "properties", point_properties);
+    json_object_object_add(point, "required", point_required);
+    json_object_object_add(point, "additionalProperties", json_object_new_boolean(0));
+    json_object_object_add(path, "type", json_object_new_string("array"));
+    json_object_object_add(path, "items", point);
+    json_object_object_add(path, "minItems", json_object_new_int(1));
+    json_object_object_add(path, "maxItems", json_object_new_int(64));
+    json_object_object_add(paths, "type", json_object_new_string("array"));
+    json_object_object_add(paths, "items", path);
+    json_object_object_add(paths, "minItems", json_object_new_int(1));
+    json_object_object_add(paths, "maxItems", json_object_new_int(8));
+    json_object_object_add(properties, "quadrant", quadrant);
+    json_object_object_add(properties, "paths", paths);
+    json_object_array_add(required, json_object_new_string("quadrant"));
+    json_object_array_add(required, json_object_new_string("paths"));
     json_object_object_add(parameters, "type", json_object_new_string("object"));
     json_object_object_add(parameters, "properties", properties);
     json_object_object_add(parameters, "required", required);
@@ -441,7 +511,9 @@ static json_object *build_response_request(const char *conversation, const char 
     json_object_object_add(message, "content", content);
     json_object_array_add(input, message);
     json_object_object_add(root, "input", input);
-    json_object_array_add(tools, tool_definition());
+    json_object_array_add(tools, forget_tool_definition());
+    json_object_array_add(tools, clear_tool_definition());
+    json_object_array_add(tools, draw_tool_definition());
     json_object_object_add(root, "tools", tools);
     json_object_object_add(root, "tool_choice", json_object_new_string("auto"));
     return root;
@@ -554,7 +626,35 @@ static int append_text(char **target, size_t *length, const char *text) {
     return 0;
 }
 
-static int parse_response(const char *contents, char **reply, char **final_line, char **tier) {
+static int valid_vector_drawing(json_object *parsed) {
+    json_object *quadrant = NULL, *paths = NULL;
+    const char *name;
+    size_t path_index;
+    if (!parsed || json_object_get_type(parsed) != json_type_object || json_object_object_length(parsed) != 2 ||
+        !json_object_object_get_ex(parsed, "quadrant", &quadrant) || json_object_get_type(quadrant) != json_type_string ||
+        !json_object_object_get_ex(parsed, "paths", &paths) || json_object_get_type(paths) != json_type_array ||
+        json_object_array_length(paths) < 1U || json_object_array_length(paths) > 8U) return 0;
+    name = json_object_get_string(quadrant);
+    if (strcmp(name, "top_left") && strcmp(name, "top_right") && strcmp(name, "bottom_left") && strcmp(name, "bottom_right")) return 0;
+    for (path_index = 0; path_index < json_object_array_length(paths); path_index++) {
+        json_object *path = json_object_array_get_idx(paths, path_index);
+        size_t point_index;
+        if (!path || json_object_get_type(path) != json_type_array || json_object_array_length(path) < 1U || json_object_array_length(path) > 64U) return 0;
+        for (point_index = 0; point_index < json_object_array_length(path); point_index++) {
+            json_object *point = json_object_array_get_idx(path, point_index), *x = NULL, *y = NULL;
+            double x_value, y_value;
+            if (!point || json_object_get_type(point) != json_type_object || json_object_object_length(point) != 2 ||
+                !json_object_object_get_ex(point, "x", &x) || !json_object_object_get_ex(point, "y", &y) ||
+                (json_object_get_type(x) != json_type_int && json_object_get_type(x) != json_type_double) ||
+                (json_object_get_type(y) != json_type_int && json_object_get_type(y) != json_type_double)) return 0;
+            x_value = json_object_get_double(x); y_value = json_object_get_double(y);
+            if (x_value < 0.0 || x_value > 1.0 || y_value < 0.0 || y_value > 1.0) return 0;
+        }
+    }
+    return 1;
+}
+
+static int parse_response(const char *contents, char **reply, char **final_line, char **tier, struct model_action *action) {
     json_object *root = json_tokener_parse(contents), *output = NULL, *service = NULL;
     size_t reply_length = 0;
     size_t index;
@@ -568,9 +668,11 @@ static int parse_response(const char *contents, char **reply, char **final_line,
         if (!item || !json_object_object_get_ex(item, "type", &type)) continue;
         type_text = json_object_get_string(type);
         if (!strcmp(type_text, "function_call")) {
-            json_object *name = NULL, *arguments = NULL;
+            json_object *name = NULL, *arguments = NULL, *call_id = NULL;
+            int handled = 0;
             if (json_object_object_get_ex(item, "name", &name) && !strcmp(json_object_get_string(name), "forget_everything") &&
                 json_object_object_get_ex(item, "arguments", &arguments)) {
+                handled = 1;
                 saw_forget_call = 1;
                 json_object *parsed = json_tokener_parse(json_object_get_string(arguments)), *line = NULL;
                 if (parsed && json_object_object_get_ex(parsed, "final_line", &line) && json_object_get_type(line) == json_type_string) {
@@ -579,7 +681,24 @@ static int parse_response(const char *contents, char **reply, char **final_line,
                     if (length >= 1 && length <= 1000) *final_line = strdup(value);
                 }
                 if (parsed) json_object_put(parsed);
+            } else if (action && action->type == ACTION_NONE && json_object_object_get_ex(item, "name", &name) &&
+                       json_object_object_get_ex(item, "arguments", &arguments) && json_object_object_get_ex(item, "call_id", &call_id) &&
+                       json_object_get_type(call_id) == json_type_string && valid_identifier(json_object_get_string(call_id))) {
+                const char *tool_name = json_object_get_string(name);
+                json_object *parsed = json_tokener_parse(json_object_get_string(arguments));
+                if (!strcmp(tool_name, "clear_canvas") && parsed && json_object_get_type(parsed) == json_type_object && !json_object_object_length(parsed)) {
+                    handled = 1;
+                    action->type = ACTION_CLEAR;
+                    action->call_id = strdup(json_object_get_string(call_id));
+                } else if (!strcmp(tool_name, "draw_vector") && valid_vector_drawing(parsed)) {
+                    handled = 1;
+                    action->type = ACTION_DRAW;
+                    action->call_id = strdup(json_object_get_string(call_id));
+                    action->drawing = strdup(json_object_to_json_string_ext(parsed, JSON_C_TO_STRING_PLAIN));
+                }
+                if (parsed) json_object_put(parsed);
             }
+            if (!handled) goto fail;
         } else if (!strcmp(type_text, "message")) {
             json_object *parts = NULL;
             size_t part_index;
@@ -594,7 +713,8 @@ static int parse_response(const char *contents, char **reply, char **final_line,
             }
         }
     }
-    if (saw_forget_call && !*final_line) goto fail;
+    if (saw_forget_call && (!*final_line || (action && action->type != ACTION_NONE))) goto fail;
+    if (action && action->type != ACTION_NONE && (!action->call_id || (action->type == ACTION_DRAW && !action->drawing))) goto fail;
     if (!*reply) *reply = strdup("");
     json_object_put(root);
     return *reply && (!*final_line || **final_line) ? 0 : -1;
@@ -603,10 +723,31 @@ fail:
     free(*reply);
     free(*final_line);
     free(*tier);
+    if (action) { free(action->call_id); free(action->drawing); memset(action, 0, sizeof(*action)); }
     *reply = NULL;
     *final_line = NULL;
     *tier = NULL;
     return -1;
+}
+
+static json_object *build_tool_output_request(const char *conversation, const char *prompt, const char *safety_id,
+                                              const char *call_id, const char *output) {
+    json_object *root = json_object_new_object(), *reasoning = json_object_new_object();
+    json_object *input = json_object_new_array(), *result = json_object_new_object();
+    json_object_object_add(root, "model", json_object_new_string(MODEL));
+    json_object_object_add(reasoning, "effort", json_object_new_string("low"));
+    json_object_object_add(root, "reasoning", reasoning);
+    json_object_object_add(root, "service_tier", json_object_new_string("fast"));
+    json_object_object_add(root, "conversation", json_object_new_string(conversation));
+    json_object_object_add(root, "instructions", json_object_new_string(prompt));
+    json_object_object_add(root, "max_output_tokens", json_object_new_int(320));
+    json_object_object_add(root, "safety_identifier", json_object_new_string(safety_id));
+    json_object_object_add(result, "type", json_object_new_string("function_call_output"));
+    json_object_object_add(result, "call_id", json_object_new_string(call_id));
+    json_object_object_add(result, "output", json_object_new_string(output));
+    json_object_array_add(input, result);
+    json_object_object_add(root, "input", input);
+    return root;
 }
 
 static int perform_turn(unsigned long revision, const char *key) {
@@ -618,6 +759,7 @@ static int perform_turn(unsigned long revision, const char *key) {
     struct buffer response = {0};
     long status = 0;
     char *reply = NULL, *final_line = NULL, *tier = NULL;
+    struct model_action action = {0}, followup_action = {0};
     int result = -1;
     (void)revision;
     if (render_canvas_png(&image_bytes, &image_length)) goto done;
@@ -629,7 +771,31 @@ static int perform_turn(unsigned long revision, const char *key) {
     request = build_response_request(conversation, prompt, encoded, safety_id);
     if (!request) goto done;
     if (api_request("/responses", "POST", json_object_to_json_string_ext(request, JSON_C_TO_STRING_PLAIN), key, &response, &status) || status < 200 || status >= 300 || !response.data) goto done;
-    if (parse_response(response.data, &reply, &final_line, &tier)) goto done;
+    if (parse_response(response.data, &reply, &final_line, &tier, &action)) goto done;
+    if (action.type != ACTION_NONE) {
+        struct buffer followup = {0};
+        json_object *followup_request;
+        long followup_status = 0;
+        const char *result_text = action.type == ACTION_CLEAR ? "The canvas was cleared." : "The vector drawing was added to the requested quadrant.";
+        free(reply); reply = NULL;
+        followup_request = build_tool_output_request(conversation, prompt, safety_id, action.call_id, result_text);
+        if (!followup_request || api_request("/responses", "POST", json_object_to_json_string_ext(followup_request, JSON_C_TO_STRING_PLAIN),
+                                            key, &followup, &followup_status) || followup_status < 200 || followup_status >= 300 || !followup.data) {
+            if (followup_request) json_object_put(followup_request);
+            free(followup.data);
+            goto done;
+        }
+        json_object_put(followup_request);
+        free(tier); tier = NULL;
+        if (parse_response(followup.data, &reply, &final_line, &tier, &followup_action) ||
+            followup_action.type != ACTION_NONE || final_line) {
+            free(followup.data);
+            goto done;
+        }
+        free(followup.data);
+        if (action.type == ACTION_CLEAR) send_message(MSG_CLEAR_CANVAS, "");
+        else send_message(MSG_DRAW_VECTOR, action.drawing);
+    }
     if (tier) (void)write_atomic(TIER_PATH, tier, strlen(tier));
     if (final_line) {
         if (write_atomic(PENDING_CONVERSATION_PATH, conversation, strlen(conversation)) ||
@@ -651,6 +817,10 @@ done:
     free(reply);
     free(final_line);
     free(tier);
+    free(action.call_id);
+    free(action.drawing);
+    free(followup_action.call_id);
+    free(followup_action.drawing);
     return result;
 }
 
@@ -708,7 +878,8 @@ static int self_test(const char *prompt_path) {
     FILE *prompt = fopen(prompt_path, "r");
     char contents[MAX_PROMPT + 1U];
     char *encoded = NULL, *reply = NULL, *final_line = NULL, *tier = NULL;
-    json_object *request = NULL, *field = NULL, *reasoning = NULL;
+    struct model_action action = {0};
+    json_object *request = NULL, *tool_request = NULL, *field = NULL, *reasoning = NULL;
     size_t length;
     int result = 1;
     static const char response[] =
@@ -717,13 +888,20 @@ static int self_test(const char *prompt_path) {
         "{\"output\":[{\"type\":\"function_call\",\"name\":\"forget_everything\",\"arguments\":\"{\\\"final_line\\\":\\\"See you anew.\\\"}\"}]}";
     static const char invalid_reset[] =
         "{\"output\":[{\"type\":\"function_call\",\"name\":\"forget_everything\",\"arguments\":\"{}\"}]}";
+    static const char clear[] =
+        "{\"output\":[{\"type\":\"function_call\",\"call_id\":\"call_clear\",\"name\":\"clear_canvas\",\"arguments\":\"{}\"}]}";
+    static const char draw[] =
+        "{\"output\":[{\"type\":\"function_call\",\"call_id\":\"call_draw\",\"name\":\"draw_vector\",\"arguments\":\"{\\\"quadrant\\\":\\\"top_left\\\",\\\"paths\\\":[[{\\\"x\\\":0,\\\"y\\\":0},{\\\"x\\\":1,\\\"y\\\":1}]]}\"}]}";
+    static const char invalid_draw[] =
+        "{\"output\":[{\"type\":\"function_call\",\"call_id\":\"call_draw\",\"name\":\"draw_vector\",\"arguments\":\"{\\\"quadrant\\\":\\\"center\\\",\\\"paths\\\":[]}\"}]}";
     if (!prompt) goto done;
     length = fread(contents, 1, MAX_PROMPT, prompt);
     if (ferror(prompt)) { fclose(prompt); prompt = NULL; goto done; }
     if (fclose(prompt)) { prompt = NULL; goto done; }
     prompt = NULL;
     contents[length] = '\0';
-    if (!strstr(contents, "<SILENCE>") || !strstr(contents, "forget_everything") || strcmp(MODEL, "gpt-5.6-luna")) goto done;
+    if (!strstr(contents, "<SILENCE>") || !strstr(contents, "forget_everything") || !strstr(contents, "clear_canvas") ||
+        !strstr(contents, "draw_vector") || strcmp(MODEL, "gpt-5.6-luna")) goto done;
     encoded = base64_encode((const unsigned char *)"Man", 3);
     if (!encoded || strcmp(encoded, "TWFu")) goto done;
     request = build_response_request("conv_example", contents, encoded, "inkling-example");
@@ -731,20 +909,32 @@ static int self_test(const char *prompt_path) {
         !json_object_object_get_ex(request, "service_tier", &field) || strcmp(json_object_get_string(field), "fast") ||
         !json_object_object_get_ex(request, "reasoning", &reasoning) ||
         !json_object_object_get_ex(reasoning, "effort", &field) || strcmp(json_object_get_string(field), "low")) goto done;
-    if (parse_response(response, &reply, &final_line, &tier) || strcmp(reply, "hmm") || final_line || !tier || strcmp(tier, "priority")) goto done;
+    if (parse_response(response, &reply, &final_line, &tier, &action) || strcmp(reply, "hmm") || final_line ||
+        action.type != ACTION_NONE || !tier || strcmp(tier, "priority")) goto done;
     free(reply); reply = NULL; free(tier); tier = NULL;
-    if (parse_response(reset, &reply, &final_line, &tier) || !final_line || strcmp(final_line, "See you anew.")) goto done;
+    if (parse_response(reset, &reply, &final_line, &tier, &action) || !final_line || strcmp(final_line, "See you anew.")) goto done;
     free(reply); reply = NULL; free(final_line); final_line = NULL; free(tier); tier = NULL;
-    if (!parse_response(invalid_reset, &reply, &final_line, &tier)) goto done;
+    if (!parse_response(invalid_reset, &reply, &final_line, &tier, &action)) goto done;
+    if (parse_response(clear, &reply, &final_line, &tier, &action) || action.type != ACTION_CLEAR || strcmp(action.call_id, "call_clear")) goto done;
+    free(reply); reply = NULL; free(action.call_id); action.call_id = NULL; action.type = ACTION_NONE;
+    if (parse_response(draw, &reply, &final_line, &tier, &action) || action.type != ACTION_DRAW || !action.drawing) goto done;
+    free(reply); reply = NULL; free(action.call_id); action.call_id = NULL; free(action.drawing); action.drawing = NULL; action.type = ACTION_NONE;
+    if (!parse_response(invalid_draw, &reply, &final_line, &tier, &action)) goto done;
+    tool_request = build_tool_output_request("conv_example", contents, "inkling-example", "call_draw", "The vector drawing was added.");
+    if (!tool_request || !json_object_object_get_ex(tool_request, "input", &field) || json_object_get_type(field) != json_type_array ||
+        json_object_array_length(field) != 1U) goto done;
     puts("inkling backend self-test: ok");
     result = 0;
 done:
     if (prompt) fclose(prompt);
     if (request) json_object_put(request);
+    if (tool_request) json_object_put(tool_request);
     free(encoded);
     free(reply);
     free(final_line);
     free(tier);
+    free(action.call_id);
+    free(action.drawing);
     return result;
 }
 

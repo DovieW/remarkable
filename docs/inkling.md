@@ -7,7 +7,7 @@ plain-text answer. There is no Send button and no transcript browser.
 
 ## Current status
 
-Inkling `0.1.3` is installed on the tested Paper Pure running OS `3.27.3.0`.
+Inkling `0.2.0` is installed on the tested Paper Pure running OS `3.27.3.0`.
 Its aarch64 bundle, credential boundary, launch, drawing, five-second auto-send,
 live GPT-5.6 Luna response, visible reply, exit, and post-exit runtime invariant
 were accepted over physical USB on August 11, 2026.
@@ -18,25 +18,35 @@ Cairo rendering from normalized strokes; the repeated live test completed
 without a `xochitl` restart. Version `0.1.2` kept the explicit EXIT button clear
 of AppLoad's top-right swipe hint. Version `0.1.3` stops every QML timer before
 unload so a delayed idle callback cannot revive the AppLoad endpoint after
-EXIT. The diagnostic conversation and local test page were deleted afterward,
+EXIT. Version `0.2.0` adds model-directed canvas clearing and quadrant vector
+drawing, deliberate e-ink cleanup refreshes, and the simplified toolbar. The
+diagnostic conversation and local test page were deleted afterward,
 leaving the installed app fresh.
 
 ## Interaction design
 
 - The page fills the space between a compact toolbar and the answer panel.
-- Pen and eraser are explicit controls. Clear requires a second tap within
-  three seconds so an accidental touch cannot erase the page.
+- Pen and eraser are explicit controls. Clear acts immediately without a
+  confirmation step.
 - Releasing the pen starts a five-second timer. Another stroke restarts it.
+- Inkling requests a full e-ink cleanup when a page is submitted, cleared,
+  restored, rearranged, or answered, plus every seven completed strokes.
 - Blank, unchanged, already-submitted, and currently-busy pages are not sent.
 - The full visible page is captured, so retained marks remain part of the next
   turn. Stroke coordinates are normalized so portrait/landscape changes keep
   their placement.
 - Only the newest AI response is displayed. It defaults to the bottom and can
-  move to the right with the arrow control; that preference persists.
+  move to the right with the top-toolbar `SIDEBAR` control; that preference
+  persists.
 - A deliberate Clear affects the page, not the displayed response or OpenAI
   conversation. There is intentionally no transcript, Send button, or Undo.
 - Canvas strokes, layout, submission revision, latest reply, and conversation
   identifier survive an ordinary app close or tablet restart.
+
+The upstream AppLoad fullscreen wrapper normally overlays a `<Swipe>` button at
+the top-right to reveal its hidden window bar. The reviewed AppLoad adapter
+hides that hint for Inkling only because Inkling has its own EXIT control; the
+normal top-edge swipe remains available and other AppLoad apps are unchanged.
 
 The initial release limits one page to 256 strokes and 1,000 sampled points per
 stroke. This bounds local state below the backend's 16 MiB message ceiling. A
@@ -71,10 +81,12 @@ The prompt asks for playful, specific, generally short plain-text replies. It
 explicitly permits `hmm`, `...`, or genuine silence. Exact model output
 `<SILENCE>` becomes an empty answer panel; the token itself is never shown.
 
-The only function available to the model is:
+The functions available to the model are:
 
 ```text
 forget_everything({ final_line: string })
+clear_canvas({})
+draw_vector({ quadrant, paths })
 ```
 
 When invoked, the backend first durably records the conversation identifier
@@ -84,6 +96,12 @@ show the final line. If deletion fails, the pending reset remains recoverable
 and is retried on the next launch or turn. A new conversation is created only
 after the old deletion is confirmed. This prevents a local reset from merely
 hiding server-side history.
+
+`clear_canvas` removes the current marks but retains the OpenAI conversation and
+latest reply. `draw_vector` accepts up to eight paths of 64 normalized points
+and places them in one of four named quadrants. The frontend clamps the paths
+again before adding them as ordinary persistent pen strokes. Tool results are
+returned to the Responses API before the model's short textual follow-up.
 
 ## Architecture and data flow
 

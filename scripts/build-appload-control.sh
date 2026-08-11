@@ -54,6 +54,10 @@ git -C "$output/appload" apply --check "$root/patches/appload/0001-root-only-lau
 git -C "$output/appload" apply "$root/patches/appload/0001-root-only-launch-inbox.patch"
 git -C "$output/appload" apply --check "$root/patches/appload/0002-stabilize-launch-model.patch"
 git -C "$output/appload" apply "$root/patches/appload/0002-stabilize-launch-model.patch"
+git -C "$output/appload" apply --check "$root/patches/appload/0003-hide-inkling-swipe-hint.patch"
+git -C "$output/appload" apply "$root/patches/appload/0003-hide-inkling-swipe-hint.patch"
+git -C "$output/appload" apply --check "$root/patches/appload/0004-avoid-rcc-sigpipe.patch"
+git -C "$output/appload" apply "$root/patches/appload/0004-avoid-rcc-sigpipe.patch"
 
 if [[ -n ${XOVI_REPO:-} ]]; then
   test "$(git -C "$XOVI_REPO" rev-parse HEAD)" = "$xovi_commit" || {

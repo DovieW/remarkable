@@ -1,0 +1,33 @@
+diff --git a/resources/qml/appload.qml b/resources/qml/appload.qml
+index 177ef81..6bdf606 100644
+--- a/resources/qml/appload.qml
++++ b/resources/qml/appload.qml
+@@ -76,6 +76,7 @@ Rectangle {
+                 return;
+             }
+
++            win.appID = modelData.id;
+             win.appName = modelData.name;
+             win.supportsScaling = modelData.supportsScaling;
+             win.virtualKeyboardLayout = modelData.virtualKeyboardLayout;
+diff --git a/resources/qml/window.qml b/resources/qml/window.qml
+index 71dc048..ae95ef0 100644
+--- a/resources/qml/window.qml
++++ b/resources/qml/window.qml
+@@ -22,6 +22,7 @@ FocusScope {
+     implicitHeight: 0
+
+
++    property string appID: ""
+     property alias appName: _appName.text
+     property bool supportsScaling: false
+     property var qtfbKey: -1
+@@ -468,7 +469,7 @@ FocusScope {
+         anchors.top: parent.top
+         anchors.margins: 20
+         z: 1600
+-        visible: fullscreen && !forceTopBarVisible
++        visible: fullscreen && !forceTopBarVisible && appID !== "inkling"
+         text: "<Swipe>"
+         onClicked: swipeFromTheTop()
+     }
