@@ -8,10 +8,11 @@ plain-text answer. There is no Send button and no transcript browser.
 
 ## Current status
 
-Inkling `0.4.3` is installed on the tested Paper Pure running OS `3.27.3.0`.
-Its aarch64 bundle, credential boundary, launch, drawing, five-second auto-send,
-live GPT-5.6 Luna response, visible reply, exit, and post-exit runtime invariant
-were accepted over physical USB on August 11, 2026.
+Inkling `0.5.3` is installed on the tested Paper Pure running OS `3.27.3.0`.
+Its aarch64 bundle, credential boundary, launch, native drawing, configurable
+one-to-five-second auto-send, live GPT-5.6 response path, visible reply, exit,
+and post-deployment runtime invariant were accepted over physical USB on
+August 11, 2026.
 
 The first live test found that Qt's `grabToImage` compositor-layer path can
 crash `xochitl` on this image. Version `0.1.1` replaced it with backend-side
@@ -59,18 +60,32 @@ the safest next experiment is a small C++ `QQuickItem` scene-graph ink surface.
 A direct QTFB/framebuffer frontend is a larger fallback if that remains too
 slow. Exact parity with the stock proprietary ink pipeline is not assumed.
 
-Version `0.5.1` is the host-built native-renderer candidate. It moves stylus
-sampling and stroke geometry into a C++ `QQuickItem`, renders triangle-strip
-strokes directly in Qt's scene graph, and crosses into QML only when a stroke
-finishes. The native item rejects synthesized mouse events and does not accept
-touch events. Existing normalized stroke persistence, submission, model tools,
-and the 256/1,000 state bounds are unchanged. The matching reviewed AppLoad
-adapter registers the native QML type; Inkling loads it dynamically and keeps
-the `0.4.3` Canvas/input path as a launch-safe fallback. STATUS reports which
-renderer is active. This candidate cross-builds for aarch64, but it has not
-been installed or physically latency-tested because the tablet was unplugged.
-It also adds persistent `1` through `5` second send-delay buttons to STATUS;
+Version `0.5.1` tested a custom `QSGGeometryNode` scene-graph renderer. It
+launched and accepted input on the Paper Pure, but no ink reached the visible
+framebuffer. The reviewed adapter was rolled back immediately, restoring the
+Canvas fallback without removing the application or its state.
+
+Version `0.5.2` replaced that failed assumption with the pattern used by
+AppLoad's QTFB controller: a persistent native `QQuickPaintedItem` raster
+surface with bounded dirty-region updates. Its first physical test made ink
+much faster and fully visible, but declaring a partially updated painted
+texture opaque exposed the retained AppLoad menu between dirty rectangles. A
+redundant full-canvas repaint at pen-up then filled the page a moment later.
+
+Version `0.5.3` composites that surface over Inkling's opaque white page and
+keeps a completed stroke in place while transferring it into persistent state,
+without a redundant full-canvas repaint. Stylus sampling and painting remain
+in C++, and completed strokes cross into QML only at pen-up. The native item
+rejects synthesized mouse events and does not accept touch events. Existing
+normalized stroke persistence, submission, model tools, and the 256/1,000
+state bounds are unchanged. The matching reviewed AppLoad adapter registers
+the native QML type; Inkling loads it dynamically and keeps the Canvas/input
+path as a launch-safe fallback. STATUS reports which renderer is active. The
+release also includes persistent `1` through `5` second send-delay buttons;
 older saved state defaults to five seconds.
+The final framebuffer capture showed no AppLoad-menu bleed-through, and the
+owner accepted the substantially improved physical ink response. Exact parity
+with the stock proprietary ink pipeline is still not claimed.
 
 ## Interaction design
 
@@ -182,7 +197,7 @@ returned to the Responses API before the model's short textual follow-up.
 ## Architecture and data flow
 
 ```text
-stylus -> native C++ input filter -> scene-graph triangle-strip ink
+stylus -> native C++ input filter -> painted raster ink + dirty rectangles
        -> completed stroke crosses into QML only at pen-up
        -> normalized strokes -> deferred local persistence -> selected timer
        -> local Unix socket -> C backend -> PNG page render
@@ -252,7 +267,7 @@ reproducible, checksummed `inkling-VERSION-tatsu.tar.gz` archive.
 ## Deployment procedure
 
 The ordinary command deploys the application bundle and therefore remains
-usable with the Canvas fallback. To activate `0.5.1`'s native renderer, build
+usable with the Canvas fallback. To activate `0.5.3`'s native renderer, build
 both reviewed artifacts and use the combined USB-only deployment:
 
 ```bash
@@ -276,7 +291,7 @@ On another tablet or OS image, verify in order:
 
 1. The normal `xochitl`/Xovi/AppLoad/read-only-root invariant after deployment.
 2. Physical launch and return without a `xochitl` restart.
-3. STATUS says `INK RENDERER: native scene graph` rather than `QML Canvas
+3. STATUS says `INK RENDERER: native painted surface` rather than `QML Canvas
    fallback`.
 4. Stylus drawing latency, palm rejection, erasing, clearing, orientation, and
    one- and five-second inactivity behavior, including a stroke canceled at an

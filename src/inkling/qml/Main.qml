@@ -658,7 +658,7 @@ Rectangle {
                         { label: "CONTEXT USED", value: statsLoading ? "refreshing..." : ((statsContextLimit > 0 ? (100 * statsContextTokens / statsContextLimit).toFixed(1) : "0.0") + "%   " + statsContextTokens + " / " + statsContextLimit + " tokens") },
                         { label: "CONTEXT WINDOW", value: statsContextLimit + " tokens (standard)" },
                         { label: "LAST ROUTING", value: statsLastServiceTier },
-                        { label: "INK RENDERER", value: nativeInkEnabled ? "native scene graph" : "QML Canvas fallback" },
+                        { label: "INK RENDERER", value: nativeInkEnabled ? "native painted surface" : "QML Canvas fallback" },
                         { label: "COMPACTIONS", value: String(statsCompactions) },
                         { label: "TURNS", value: String(statsTurns) }
                     ]
