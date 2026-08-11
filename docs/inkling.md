@@ -7,7 +7,7 @@ plain-text answer. There is no Send button and no transcript browser.
 
 ## Current status
 
-Inkling `0.2.0` is installed on the tested Paper Pure running OS `3.27.3.0`.
+Inkling `0.3.0` is installed on the tested Paper Pure running OS `3.27.3.0`.
 Its aarch64 bundle, credential boundary, launch, drawing, five-second auto-send,
 live GPT-5.6 Luna response, visible reply, exit, and post-exit runtime invariant
 were accepted over physical USB on August 11, 2026.
@@ -20,7 +20,12 @@ of AppLoad's top-right swipe hint. Version `0.1.3` stops every QML timer before
 unload so a delayed idle callback cannot revive the AppLoad endpoint after
 EXIT. Version `0.2.0` adds model-directed canvas clearing and quadrant vector
 drawing, deliberate e-ink cleanup refreshes, and the simplified toolbar. The
-diagnostic conversation and local test page were deleted afterward,
+`0.3.0` release adds live conversation status, manual and automatic
+compaction, conversation-only clearing, an exact deployed-prompt viewer, and
+an incremental ink renderer that avoids copying and repainting the whole page
+for every stylus sample. The prompt now explicitly treats ordinary handwritten
+text as the user's normal language. The diagnostic conversation and local test
+page were deleted afterward,
 leaving the installed app fresh.
 
 ## Interaction design
@@ -40,6 +45,12 @@ leaving the installed app fresh.
   persists.
 - A deliberate Clear affects the page, not the displayed response or OpenAI
   conversation. There is intentionally no transcript, Send button, or Undo.
+- `STATUS` shows the model, exact current context use, app context limit,
+  fulfilled service tier, compaction count, and completed turn count.
+- `COMPACT` immediately compacts the durable conversation. `CLEAR CHAT`
+  deletes it and starts fresh without clearing the canvas. `PROMPT` shows the
+  exact prompt loaded by the backend; none of these operations has a
+  confirmation dialog.
 - Canvas strokes, layout, submission revision, latest reply, and conversation
   identifier survive an ordinary app close or tablet restart.
 
@@ -80,6 +91,21 @@ version-controlled [`src/inkling/prompt.txt`](../src/inkling/prompt.txt).
 The prompt asks for playful, specific, generally short plain-text replies. It
 explicitly permits `hmm`, `...`, or genuine silence. Exact model output
 `<SILENCE>` becomes an empty answer panel; the token itself is never shown.
+It also states directly that ordinary handwritten words and sentences are the
+user's normal language and should be answered for their meaning.
+
+Inkling deliberately exposes a 128,000-token standard context budget rather
+than the model's million-token maximum. The backend asks the Responses API to
+compact automatically at 120,000 tokens. The status modal gets the current
+durable Conversation's exact input-token count from `/responses/input_tokens`.
+It also pages through that Conversation's stored items to reconstruct all user
+turns and compaction items, including those created before this app version.
+Its `COMPACT` action sends a `compaction_trigger` through `/responses`, which
+stores the returned compaction item in that same Conversation so later turns
+continue from it. `CLEAR CHAT` confirms server-side deletion before removing
+the local identifier; it clears the newest reply but preserves page strokes.
+See the official [compaction guide](https://developers.openai.com/api/docs/guides/compaction)
+and [Responses API reference](https://developers.openai.com/api/reference/resources/responses).
 
 The functions available to the model are:
 
@@ -106,7 +132,7 @@ returned to the Responses API before the model's short textual follow-up.
 ## Architecture and data flow
 
 ```text
-stylus/touch -> QML normalized strokes -> 5-second idle timer
+stylus/touch -> incremental QML ink + normalized strokes -> 5-second idle timer
              -> local Unix socket -> C backend -> PNG page render
              -> OpenAI Responses API + durable Conversation
              -> newest text only -> QML answer panel

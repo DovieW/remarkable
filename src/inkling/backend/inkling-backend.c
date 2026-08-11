@@ -25,6 +25,7 @@
 #define CONVERSATION_PATH DATA_DIR "/conversation-id"
 #define SAFETY_PATH DATA_DIR "/safety-id"
 #define TIER_PATH DATA_DIR "/last-service-tier"
+#define STATS_PATH DATA_DIR "/conversation-stats.json"
 #define PENDING_CONVERSATION_PATH DATA_DIR "/pending-reset-conversation"
 #define PENDING_LINE_PATH DATA_DIR "/pending-reset-line"
 #define API_BASE "https://api.openai.com/v1"
@@ -33,21 +34,38 @@
 #define MAX_IMAGE (8U * 1024U * 1024U)
 #define MAX_RESPONSE (16U * 1024U * 1024U)
 #define MAX_PROMPT 16384U
+#define CONTEXT_LIMIT 128000U
+#define COMPACT_THRESHOLD 120000U
 
 #define MSG_PERSIST 1U
 #define MSG_SUBMIT 2U
+#define MSG_REQUEST_STATUS 3U
+#define MSG_REQUEST_COMPACT 4U
+#define MSG_REQUEST_CLEAR_CONVERSATION 5U
+#define MSG_REQUEST_PROMPT 6U
 #define MSG_STATE 101U
 #define MSG_REPLY 102U
 #define MSG_STATUS 103U
 #define MSG_ERROR 104U
 #define MSG_CLEAR_CANVAS 105U
 #define MSG_DRAW_VECTOR 106U
+#define MSG_STATS 107U
+#define MSG_COMPACTED 108U
+#define MSG_CONVERSATION_CLEARED 109U
+#define MSG_PROMPT 110U
 #define MSG_SYSTEM_TERMINATE UINT32_MAX
 #define MSG_SYSTEM_NEW_COORDINATOR (UINT32_MAX - 1U)
 
 struct header { uint32_t type; uint32_t length; };
 struct buffer { char *data; size_t length; size_t capacity; };
-struct worker_input { unsigned long revision; int reset_only; };
+enum worker_operation { WORK_TURN, WORK_FINISH_RESET, WORK_STATUS, WORK_COMPACT, WORK_CLEAR_CONVERSATION };
+struct worker_input { unsigned long revision; enum worker_operation operation; };
+struct conversation_stats {
+    unsigned long turns;
+    unsigned long compactions;
+    unsigned long context_tokens;
+    char service_tier[32];
+};
 enum action_type { ACTION_NONE, ACTION_CLEAR, ACTION_DRAW };
 struct model_action { enum action_type type; char *call_id; char *drawing; };
 
@@ -128,6 +146,59 @@ static int write_atomic(const char *path, const char *contents, size_t length) {
     }
     if (close(descriptor) || rename(temporary, path)) { unlink(temporary); return -1; }
     return 0;
+}
+
+static void load_stats(struct conversation_stats *stats) {
+    size_t length = 0;
+    char *contents = read_file(STATS_PATH, 4096U, &length);
+    char *saved_tier = NULL;
+    json_object *root = contents ? json_tokener_parse(contents) : NULL, *field = NULL;
+    int has_tier = 0;
+    memset(stats, 0, sizeof(*stats));
+    snprintf(stats->service_tier, sizeof(stats->service_tier), "%s", "fast (requested)");
+    if (root && json_object_get_type(root) == json_type_object) {
+        if (json_object_object_get_ex(root, "turns", &field)) stats->turns = (unsigned long)json_object_get_int64(field);
+        if (json_object_object_get_ex(root, "compactions", &field)) stats->compactions = (unsigned long)json_object_get_int64(field);
+        if (json_object_object_get_ex(root, "context_tokens", &field)) stats->context_tokens = (unsigned long)json_object_get_int64(field);
+        if (json_object_object_get_ex(root, "service_tier", &field) && json_object_get_type(field) == json_type_string) {
+            snprintf(stats->service_tier, sizeof(stats->service_tier), "%s", json_object_get_string(field));
+            has_tier = 1;
+        }
+    }
+    if (!has_tier) {
+        saved_tier = read_file(TIER_PATH, sizeof(stats->service_tier) - 1U, &length);
+        if (saved_tier && length) snprintf(stats->service_tier, sizeof(stats->service_tier), "%s", saved_tier);
+    }
+    if (stats->context_tokens > CONTEXT_LIMIT) stats->context_tokens = CONTEXT_LIMIT;
+    if (root) json_object_put(root);
+    free(contents);
+    free(saved_tier);
+}
+
+static int save_stats(const struct conversation_stats *stats) {
+    json_object *root = json_object_new_object();
+    const char *contents;
+    int result;
+    json_object_object_add(root, "turns", json_object_new_int64((int64_t)stats->turns));
+    json_object_object_add(root, "compactions", json_object_new_int64((int64_t)stats->compactions));
+    json_object_object_add(root, "context_tokens", json_object_new_int64((int64_t)stats->context_tokens));
+    json_object_object_add(root, "service_tier", json_object_new_string(stats->service_tier));
+    contents = json_object_to_json_string_ext(root, JSON_C_TO_STRING_PLAIN);
+    result = write_atomic(STATS_PATH, contents, strlen(contents));
+    json_object_put(root);
+    return result;
+}
+
+static void send_stats(const struct conversation_stats *stats) {
+    json_object *root = json_object_new_object();
+    json_object_object_add(root, "model", json_object_new_string("openai/" MODEL));
+    json_object_object_add(root, "context_tokens", json_object_new_int64((int64_t)stats->context_tokens));
+    json_object_object_add(root, "context_limit", json_object_new_int(CONTEXT_LIMIT));
+    json_object_object_add(root, "service_tier", json_object_new_string(stats->service_tier));
+    json_object_object_add(root, "compactions", json_object_new_int64((int64_t)stats->compactions));
+    json_object_object_add(root, "turns", json_object_new_int64((int64_t)stats->turns));
+    send_message(MSG_STATS, json_object_to_json_string_ext(root, JSON_C_TO_STRING_PLAIN));
+    json_object_put(root);
 }
 
 static int valid_identifier(const char *value) {
@@ -286,6 +357,11 @@ static void send_initial_state(void) {
     json_object_put(root);
     free(canvas_text);
     free(reply);
+    {
+        struct conversation_stats stats;
+        load_stats(&stats);
+        send_stats(&stats);
+    }
 }
 
 static int create_conversation(const char *key, char output[241]) {
@@ -476,6 +552,14 @@ static json_object *draw_tool_definition(void) {
     return tool;
 }
 
+static void add_context_management(json_object *root) {
+    json_object *management = json_object_new_array(), *compaction = json_object_new_object();
+    json_object_object_add(compaction, "type", json_object_new_string("compaction"));
+    json_object_object_add(compaction, "compact_threshold", json_object_new_int(COMPACT_THRESHOLD));
+    json_object_array_add(management, compaction);
+    json_object_object_add(root, "context_management", management);
+}
+
 static json_object *build_response_request(const char *conversation, const char *prompt,
                                            const char *image_base64, const char *safety_id) {
     json_object *root = json_object_new_object();
@@ -499,6 +583,7 @@ static json_object *build_response_request(const char *conversation, const char 
     json_object_object_add(root, "instructions", json_object_new_string(prompt));
     json_object_object_add(root, "max_output_tokens", json_object_new_int(320));
     json_object_object_add(root, "safety_identifier", json_object_new_string(safety_id));
+    add_context_management(root);
     json_object_object_add(context, "type", json_object_new_string("input_text"));
     json_object_object_add(context, "text", json_object_new_string("This image is the user's complete current canvas. It may preserve marks you have seen before and include new changes. Respond only to the user, following your instructions."));
     json_object_object_add(image, "type", json_object_new_string("input_image"));
@@ -730,6 +815,31 @@ fail:
     return -1;
 }
 
+static int parse_response_metadata(const char *contents, unsigned long *tokens, unsigned long *compactions) {
+    json_object *root = json_tokener_parse(contents), *usage = NULL, *total = NULL, *output = NULL;
+    size_t index;
+    *tokens = 0;
+    *compactions = 0;
+    if (!root || json_object_get_type(root) != json_type_object) goto fail;
+    if (json_object_object_get_ex(root, "usage", &usage) && json_object_get_type(usage) == json_type_object &&
+        json_object_object_get_ex(usage, "total_tokens", &total)) {
+        int64_t value = json_object_get_int64(total);
+        if (value > 0) *tokens = (unsigned long)value;
+    }
+    if (json_object_object_get_ex(root, "output", &output) && json_object_get_type(output) == json_type_array) {
+        for (index = 0; index < json_object_array_length(output); index++) {
+            json_object *item = json_object_array_get_idx(output, index), *type = NULL;
+            if (item && json_object_object_get_ex(item, "type", &type) && json_object_get_type(type) == json_type_string &&
+                !strcmp(json_object_get_string(type), "compaction")) (*compactions)++;
+        }
+    }
+    json_object_put(root);
+    return 0;
+fail:
+    if (root) json_object_put(root);
+    return -1;
+}
+
 static json_object *build_tool_output_request(const char *conversation, const char *prompt, const char *safety_id,
                                               const char *call_id, const char *output) {
     json_object *root = json_object_new_object(), *reasoning = json_object_new_object();
@@ -742,12 +852,179 @@ static json_object *build_tool_output_request(const char *conversation, const ch
     json_object_object_add(root, "instructions", json_object_new_string(prompt));
     json_object_object_add(root, "max_output_tokens", json_object_new_int(320));
     json_object_object_add(root, "safety_identifier", json_object_new_string(safety_id));
+    add_context_management(root);
     json_object_object_add(result, "type", json_object_new_string("function_call_output"));
     json_object_object_add(result, "call_id", json_object_new_string(call_id));
     json_object_object_add(result, "output", json_object_new_string(output));
     json_object_array_add(input, result);
     json_object_object_add(root, "input", input);
     return root;
+}
+
+static int count_context_tokens(const char *key, const char *conversation, unsigned long *tokens) {
+    json_object *request = json_object_new_object(), *root = NULL, *field = NULL;
+    struct buffer response = {0};
+    long status = 0;
+    int result = -1;
+    *tokens = 0;
+    if (!conversation) { json_object_put(request); return 0; }
+    json_object_object_add(request, "model", json_object_new_string(MODEL));
+    json_object_object_add(request, "conversation", json_object_new_string(conversation));
+    if (api_request("/responses/input_tokens", "POST", json_object_to_json_string_ext(request, JSON_C_TO_STRING_PLAIN),
+                    key, &response, &status) || status < 200 || status >= 300 || !response.data) goto done;
+    root = json_tokener_parse(response.data);
+    if (!root || !json_object_object_get_ex(root, "input_tokens", &field)) goto done;
+    {
+        int64_t value = json_object_get_int64(field);
+        if (value < 0) goto done;
+        *tokens = (unsigned long)value;
+    }
+    result = 0;
+done:
+    json_object_put(request);
+    if (root) json_object_put(root);
+    free(response.data);
+    return result;
+}
+
+static int inspect_conversation_items(const char *key, const char *conversation,
+                                      unsigned long *turns, unsigned long *compactions) {
+    char path[600], after[241] = {0};
+    size_t page;
+    *turns = 0;
+    *compactions = 0;
+    if (!conversation) return 0;
+    for (page = 0; page < 100U; page++) {
+        struct buffer response = {0};
+        json_object *root = NULL, *data = NULL, *more = NULL, *last = NULL;
+        long status = 0;
+        size_t index;
+        int has_more, result = -1;
+        if (after[0]) snprintf(path, sizeof(path), "/conversations/%s/items?limit=100&order=asc&after=%s", conversation, after);
+        else snprintf(path, sizeof(path), "/conversations/%s/items?limit=100&order=asc", conversation);
+        if (api_request(path, NULL, NULL, key, &response, &status) || status < 200 || status >= 300 || !response.data) goto page_done;
+        root = json_tokener_parse(response.data);
+        if (!root || !json_object_object_get_ex(root, "data", &data) || json_object_get_type(data) != json_type_array ||
+            !json_object_object_get_ex(root, "has_more", &more)) goto page_done;
+        for (index = 0; index < json_object_array_length(data); index++) {
+            json_object *item = json_object_array_get_idx(data, index), *type = NULL, *role = NULL;
+            if (!item || !json_object_object_get_ex(item, "type", &type) || json_object_get_type(type) != json_type_string) continue;
+            if (!strcmp(json_object_get_string(type), "compaction")) (*compactions)++;
+            else if (!strcmp(json_object_get_string(type), "message") &&
+                     json_object_object_get_ex(item, "role", &role) && json_object_get_type(role) == json_type_string &&
+                     !strcmp(json_object_get_string(role), "user")) (*turns)++;
+        }
+        has_more = json_object_get_boolean(more);
+        if (!has_more) result = 0;
+        else if (json_object_object_get_ex(root, "last_id", &last) && json_object_get_type(last) == json_type_string &&
+                 valid_identifier(json_object_get_string(last))) {
+            snprintf(after, sizeof(after), "%s", json_object_get_string(last));
+            result = 1;
+        }
+page_done:
+        if (root) json_object_put(root);
+        free(response.data);
+        if (result <= 0) return result;
+    }
+    return -1;
+}
+
+static int perform_status_refresh(const char *key) {
+    struct conversation_stats stats;
+    char *conversation = read_identifier_file(CONVERSATION_PATH);
+    unsigned long tokens = 0, turns = 0, compactions = 0;
+    load_stats(&stats);
+    if (count_context_tokens(key, conversation, &tokens) ||
+        inspect_conversation_items(key, conversation, &turns, &compactions)) { free(conversation); return -1; }
+    stats.context_tokens = tokens > CONTEXT_LIMIT ? CONTEXT_LIMIT : tokens;
+    stats.turns = turns;
+    stats.compactions = compactions;
+    if (save_stats(&stats)) { free(conversation); return -1; }
+    send_stats(&stats);
+    free(conversation);
+    return 0;
+}
+
+static json_object *build_compaction_request(const char *conversation) {
+    json_object *root = json_object_new_object(), *reasoning = json_object_new_object();
+    json_object *input = json_object_new_array(), *trigger = json_object_new_object();
+    json_object_object_add(root, "model", json_object_new_string(MODEL));
+    json_object_object_add(reasoning, "effort", json_object_new_string("low"));
+    json_object_object_add(root, "reasoning", reasoning);
+    json_object_object_add(root, "service_tier", json_object_new_string("fast"));
+    json_object_object_add(root, "conversation", json_object_new_string(conversation));
+    json_object_object_add(trigger, "type", json_object_new_string("compaction_trigger"));
+    json_object_array_add(input, trigger);
+    json_object_object_add(root, "input", input);
+    add_context_management(root);
+    return root;
+}
+
+static int perform_compaction(const char *key) {
+    char *conversation = read_identifier_file(CONVERSATION_PATH), *reply = NULL, *final_line = NULL, *tier = NULL;
+    struct conversation_stats stats;
+    struct model_action action = {0};
+    struct buffer response = {0};
+    json_object *request = NULL;
+    unsigned long tokens = 0, compactions = 0, exact_tokens = 0;
+    long status = 0;
+    int result = -1;
+    load_stats(&stats);
+    if (!conversation) {
+        stats.context_tokens = 0;
+        if (save_stats(&stats)) goto done;
+        send_stats(&stats);
+        send_message(MSG_COMPACTED, "nothing to compact");
+        result = 0;
+        goto done;
+    }
+    request = build_compaction_request(conversation);
+    if (!request || api_request("/responses", "POST", json_object_to_json_string_ext(request, JSON_C_TO_STRING_PLAIN),
+                                key, &response, &status) || status < 200 || status >= 300 || !response.data) goto done;
+    if (parse_response(response.data, &reply, &final_line, &tier, &action) || final_line || action.type != ACTION_NONE ||
+        parse_response_metadata(response.data, &tokens, &compactions) || !compactions) goto done;
+    if (count_context_tokens(key, conversation, &exact_tokens)) goto done;
+    stats.compactions += compactions;
+    stats.context_tokens = exact_tokens > CONTEXT_LIMIT ? CONTEXT_LIMIT : exact_tokens;
+    if (tier && *tier) snprintf(stats.service_tier, sizeof(stats.service_tier), "%s", tier);
+    if (save_stats(&stats)) goto done;
+    if (tier) (void)write_atomic(TIER_PATH, tier, strlen(tier));
+    send_stats(&stats);
+    send_message(MSG_COMPACTED, "conversation compacted");
+    result = 0;
+done:
+    free(conversation);
+    free(reply);
+    free(final_line);
+    free(tier);
+    free(action.call_id);
+    free(action.drawing);
+    free(response.data);
+    if (request) json_object_put(request);
+    return result;
+}
+
+static int clear_current_conversation(const char *key) {
+    char *current = read_identifier_file(CONVERSATION_PATH);
+    char *pending = read_identifier_file(PENDING_CONVERSATION_PATH);
+    struct conversation_stats stats;
+    if ((pending && delete_conversation(key, pending)) ||
+        (current && (!pending || strcmp(current, pending)) && delete_conversation(key, current))) {
+        free(current); free(pending); return -1;
+    }
+    unlink(CONVERSATION_PATH);
+    unlink(PENDING_CONVERSATION_PATH);
+    unlink(PENDING_LINE_PATH);
+    unlink(REPLY_PATH);
+    unlink(TIER_PATH);
+    memset(&stats, 0, sizeof(stats));
+    snprintf(stats.service_tier, sizeof(stats.service_tier), "%s", "fast (requested)");
+    if (save_stats(&stats)) { free(current); free(pending); return -1; }
+    send_message(MSG_CONVERSATION_CLEARED, "conversation cleared");
+    send_stats(&stats);
+    free(current);
+    free(pending);
+    return 0;
 }
 
 static int perform_turn(unsigned long revision, const char *key) {
@@ -760,6 +1037,9 @@ static int perform_turn(unsigned long revision, const char *key) {
     long status = 0;
     char *reply = NULL, *final_line = NULL, *tier = NULL;
     struct model_action action = {0}, followup_action = {0};
+    struct conversation_stats stats;
+    unsigned long response_tokens = 0, response_compactions = 0;
+    unsigned long followup_tokens = 0, followup_compactions = 0;
     int result = -1;
     (void)revision;
     if (render_canvas_png(&image_bytes, &image_length)) goto done;
@@ -771,7 +1051,8 @@ static int perform_turn(unsigned long revision, const char *key) {
     request = build_response_request(conversation, prompt, encoded, safety_id);
     if (!request) goto done;
     if (api_request("/responses", "POST", json_object_to_json_string_ext(request, JSON_C_TO_STRING_PLAIN), key, &response, &status) || status < 200 || status >= 300 || !response.data) goto done;
-    if (parse_response(response.data, &reply, &final_line, &tier, &action)) goto done;
+    if (parse_response(response.data, &reply, &final_line, &tier, &action) ||
+        parse_response_metadata(response.data, &response_tokens, &response_compactions)) goto done;
     if (action.type != ACTION_NONE) {
         struct buffer followup = {0};
         json_object *followup_request;
@@ -788,7 +1069,8 @@ static int perform_turn(unsigned long revision, const char *key) {
         json_object_put(followup_request);
         free(tier); tier = NULL;
         if (parse_response(followup.data, &reply, &final_line, &tier, &followup_action) ||
-            followup_action.type != ACTION_NONE || final_line) {
+            followup_action.type != ACTION_NONE || final_line ||
+            parse_response_metadata(followup.data, &followup_tokens, &followup_compactions)) {
             free(followup.data);
             goto done;
         }
@@ -801,10 +1083,23 @@ static int perform_turn(unsigned long revision, const char *key) {
         if (write_atomic(PENDING_CONVERSATION_PATH, conversation, strlen(conversation)) ||
             write_atomic(PENDING_LINE_PATH, final_line, strlen(final_line))) goto done;
         if (finish_pending_reset(key) < 1) { send_message(MSG_ERROR, "forgetting is still pending"); goto done; }
+        memset(&stats, 0, sizeof(stats));
+        snprintf(stats.service_tier, sizeof(stats.service_tier), "%s", "fast (requested)");
+        if (save_stats(&stats)) goto done;
+        send_stats(&stats);
     } else {
         if (!strcmp(reply, "<SILENCE>")) reply[0] = '\0';
         if (write_atomic(REPLY_PATH, reply, strlen(reply))) goto done;
         send_message(MSG_REPLY, reply);
+        load_stats(&stats);
+        stats.turns++;
+        stats.compactions += response_compactions + followup_compactions;
+        if (followup_tokens) stats.context_tokens = followup_tokens;
+        else if (response_tokens) stats.context_tokens = response_tokens;
+        if (stats.context_tokens > CONTEXT_LIMIT) stats.context_tokens = CONTEXT_LIMIT;
+        if (tier && *tier) snprintf(stats.service_tier, sizeof(stats.service_tier), "%s", tier);
+        if (save_stats(&stats)) goto done;
+        send_stats(&stats);
     }
     result = 0;
 done:
@@ -827,6 +1122,7 @@ done:
 static void *worker_main(void *opaque) {
     struct worker_input *input = opaque;
     char key[512] = {0};
+    struct conversation_stats stats;
     int pending;
     if (read_key(key)) {
         send_message(MSG_ERROR, "OpenAI key is not configured");
@@ -834,8 +1130,27 @@ static void *worker_main(void *opaque) {
     }
     pending = finish_pending_reset(key);
     if (pending < 0) { send_message(MSG_ERROR, "forgetting is still pending"); goto done; }
-    if (!input->reset_only) {
+    if (pending > 0) {
+        memset(&stats, 0, sizeof(stats));
+        snprintf(stats.service_tier, sizeof(stats.service_tier), "%s", "fast (requested)");
+        if (save_stats(&stats)) { send_message(MSG_ERROR, "conversation statistics could not be reset"); goto done; }
+        send_stats(&stats);
+    }
+    switch (input->operation) {
+    case WORK_TURN:
         if (perform_turn(input->revision, key)) send_message(MSG_ERROR, "Inkling could not answer; change the page to try again");
+        break;
+    case WORK_STATUS:
+        if (perform_status_refresh(key)) send_message(MSG_ERROR, "conversation status could not be refreshed");
+        break;
+    case WORK_COMPACT:
+        if (perform_compaction(key)) send_message(MSG_ERROR, "conversation could not be compacted");
+        break;
+    case WORK_CLEAR_CONVERSATION:
+        if (clear_current_conversation(key)) send_message(MSG_ERROR, "conversation could not be cleared");
+        break;
+    case WORK_FINISH_RESET:
+        break;
     }
 done:
     secure_zero(key, sizeof(key));
@@ -846,7 +1161,7 @@ done:
     return NULL;
 }
 
-static int start_worker(unsigned long revision, int reset_only) {
+static int start_worker(unsigned long revision, enum worker_operation operation) {
     struct worker_input *input;
     pthread_mutex_lock(&worker_lock);
     if (worker_busy) { pthread_mutex_unlock(&worker_lock); return -1; }
@@ -854,7 +1169,7 @@ static int start_worker(unsigned long revision, int reset_only) {
     input = calloc(1, sizeof(*input));
     if (!input) { pthread_mutex_unlock(&worker_lock); return -1; }
     input->revision = revision;
-    input->reset_only = reset_only;
+    input->operation = operation;
     worker_busy = 1;
     if (pthread_create(&worker_thread, NULL, worker_main, input)) { worker_busy = 0; free(input); pthread_mutex_unlock(&worker_lock); return -1; }
     worker_started = 1;
@@ -879,11 +1194,12 @@ static int self_test(const char *prompt_path) {
     char contents[MAX_PROMPT + 1U];
     char *encoded = NULL, *reply = NULL, *final_line = NULL, *tier = NULL;
     struct model_action action = {0};
-    json_object *request = NULL, *tool_request = NULL, *field = NULL, *reasoning = NULL;
+    json_object *request = NULL, *tool_request = NULL, *compact_request = NULL, *field = NULL, *reasoning = NULL;
+    unsigned long tokens = 0, compactions = 0;
     size_t length;
     int result = 1;
     static const char response[] =
-        "{\"service_tier\":\"priority\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"hmm\"}]}]}";
+        "{\"service_tier\":\"priority\",\"usage\":{\"total_tokens\":321},\"output\":[{\"type\":\"compaction\"},{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"hmm\"}]}]}";
     static const char reset[] =
         "{\"output\":[{\"type\":\"function_call\",\"name\":\"forget_everything\",\"arguments\":\"{\\\"final_line\\\":\\\"See you anew.\\\"}\"}]}";
     static const char invalid_reset[] =
@@ -900,7 +1216,7 @@ static int self_test(const char *prompt_path) {
     if (fclose(prompt)) { prompt = NULL; goto done; }
     prompt = NULL;
     contents[length] = '\0';
-    if (!strstr(contents, "<SILENCE>") || !strstr(contents, "forget_everything") || !strstr(contents, "clear_canvas") ||
+    if (!strstr(contents, "<SILENCE>") || !strstr(contents, "handwritten") || !strstr(contents, "forget_everything") || !strstr(contents, "clear_canvas") ||
         !strstr(contents, "draw_vector") || strcmp(MODEL, "gpt-5.6-luna")) goto done;
     encoded = base64_encode((const unsigned char *)"Man", 3);
     if (!encoded || strcmp(encoded, "TWFu")) goto done;
@@ -908,9 +1224,11 @@ static int self_test(const char *prompt_path) {
     if (!request || !json_object_object_get_ex(request, "model", &field) || strcmp(json_object_get_string(field), MODEL) ||
         !json_object_object_get_ex(request, "service_tier", &field) || strcmp(json_object_get_string(field), "fast") ||
         !json_object_object_get_ex(request, "reasoning", &reasoning) ||
-        !json_object_object_get_ex(reasoning, "effort", &field) || strcmp(json_object_get_string(field), "low")) goto done;
+        !json_object_object_get_ex(reasoning, "effort", &field) || strcmp(json_object_get_string(field), "low") ||
+        !json_object_object_get_ex(request, "context_management", &field) || json_object_get_type(field) != json_type_array) goto done;
     if (parse_response(response, &reply, &final_line, &tier, &action) || strcmp(reply, "hmm") || final_line ||
         action.type != ACTION_NONE || !tier || strcmp(tier, "priority")) goto done;
+    if (parse_response_metadata(response, &tokens, &compactions) || tokens != 321UL || compactions != 1UL) goto done;
     free(reply); reply = NULL; free(tier); tier = NULL;
     if (parse_response(reset, &reply, &final_line, &tier, &action) || !final_line || strcmp(final_line, "See you anew.")) goto done;
     free(reply); reply = NULL; free(final_line); final_line = NULL; free(tier); tier = NULL;
@@ -923,12 +1241,18 @@ static int self_test(const char *prompt_path) {
     tool_request = build_tool_output_request("conv_example", contents, "inkling-example", "call_draw", "The vector drawing was added.");
     if (!tool_request || !json_object_object_get_ex(tool_request, "input", &field) || json_object_get_type(field) != json_type_array ||
         json_object_array_length(field) != 1U) goto done;
+    compact_request = build_compaction_request("conv_example");
+    if (!compact_request || !json_object_object_get_ex(compact_request, "input", &field) ||
+        json_object_get_type(field) != json_type_array || json_object_array_length(field) != 1U ||
+        !json_object_object_get_ex(json_object_array_get_idx(field, 0), "type", &reasoning) ||
+        strcmp(json_object_get_string(reasoning), "compaction_trigger")) goto done;
     puts("inkling backend self-test: ok");
     result = 0;
 done:
     if (prompt) fclose(prompt);
     if (request) json_object_put(request);
     if (tool_request) json_object_put(tool_request);
+    if (compact_request) json_object_put(compact_request);
     free(encoded);
     free(reply);
     free(final_line);
@@ -946,7 +1270,7 @@ int main(int argc, char **argv) {
     if (argc != 2 || make_directories() || curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK ||
         (socket_fd = connect_appload(argv[1])) < 0) return 1;
     send_initial_state();
-    if (!access(PENDING_CONVERSATION_PATH, F_OK)) (void)start_worker(0, 1);
+    if (!access(PENDING_CONVERSATION_PATH, F_OK)) (void)start_worker(0, WORK_FINISH_RESET);
     while (!stopping && recv(socket_fd, &message, sizeof(message), 0) == (ssize_t)sizeof(message) && message.length <= MAX_MESSAGE) {
         free(body);
         body = calloc((size_t)message.length + 1U, 1);
@@ -958,8 +1282,19 @@ int main(int argc, char **argv) {
         } else if (message.type == MSG_SUBMIT) {
             char *end = NULL;
             unsigned long revision = strtoul(body, &end, 10);
-            if (!body[0] || !end || *end || !revision || start_worker(revision, 0))
+            if (!body[0] || !end || *end || !revision || start_worker(revision, WORK_TURN))
                 send_message(MSG_ERROR, "Inkling is already thinking");
+        } else if (message.type == MSG_REQUEST_STATUS) {
+            if (start_worker(0, WORK_STATUS)) send_message(MSG_ERROR, "Inkling is already thinking");
+        } else if (message.type == MSG_REQUEST_COMPACT) {
+            if (start_worker(0, WORK_COMPACT)) send_message(MSG_ERROR, "Inkling is already thinking");
+        } else if (message.type == MSG_REQUEST_CLEAR_CONVERSATION) {
+            if (start_worker(0, WORK_CLEAR_CONVERSATION)) send_message(MSG_ERROR, "Inkling is already thinking");
+        } else if (message.type == MSG_REQUEST_PROMPT) {
+            size_t prompt_length = 0;
+            char *prompt = read_file(PROMPT_PATH, MAX_PROMPT, &prompt_length);
+            if (!prompt) send_message(MSG_ERROR, "system prompt could not be loaded");
+            else { send_message(MSG_PROMPT, prompt); free(prompt); }
         }
     }
     stopping = 1;
