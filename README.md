@@ -133,6 +133,7 @@ Key guides:
 - [Recovery](docs/recovery.md)
 - [Backups](docs/backups.md)
 - [Custom software](docs/custom-software.md)
+- [Awesome reMarkable investigation](docs/awesome-remarkable-investigation.md)
 - [Stock UI improvements](docs/stock-ui.md)
 - [Guarded Xovi startup](docs/xovi-autostart.md)
 - [Paperboard](docs/paperboard.md)
