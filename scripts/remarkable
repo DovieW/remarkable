@@ -18,6 +18,7 @@ Device:
   smoke-test [options]            Verify installed apps without launching them
   runtime verify|restart|recover  Check or safely restore Xovi/AppLoad over USB
   ui menu|list|apply-defaults     Manage reviewed stock-UI improvements
+  apps list|install               Manage the three reviewed Vellum applications
   autostart status|install|...    Manage guarded Xovi startup after reboot
 
 Applications:
@@ -51,6 +52,7 @@ case "$command_name" in
     esac
     ;;
   ui) exec "$ROOT/scripts/manage-stock-ui.sh" "$@" ;;
+  apps) exec "$ROOT/scripts/manage-reviewed-apps.sh" "$@" ;;
   autostart) exec "$ROOT/scripts/manage-xovi-autostart.sh" "$@" ;;
   build)
     target="${1:-}"; [[ -n "$target" ]] || { usage >&2; exit 2; }; shift

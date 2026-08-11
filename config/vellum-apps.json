@@ -3,6 +3,7 @@
   "reviewed_at": "2026-08-11",
   "status": "tested",
   "vellum_registry_commit": "ad442c963c918a0e14e384963a52b62aa5e76495",
+  "artifact_base_url": "https://packages.vellum.delivery/aarch64",
   "device": {
     "platform": "imx93-tatsu",
     "architecture": "aarch64",
@@ -12,6 +13,11 @@
     "id": "appload",
     "version": "0.5.3-r3",
     "artifact_sha256": "ede4e6778139225a0e5b5e041e3e8f41ccf5c7cfbeda399706091dc4eb28948d",
+    "allowed_upgrade_from": ["0.5.3-r1"],
+    "upstream_extension_sha256": "31214cbbe64c8bfe7d99096f077c3009dba8a42ef1a733801aa0ec59c134e7cc",
+    "preserved_extension_sha256": [
+      "7587e3c76fdaeabaf01c67dfc68b47db8e59886311e7e801a364e5e678bdb481"
+    ],
     "notes": "Packaging revision that declares the launcher virtual capability; the upstream 0.5.3 executable payload is unchanged."
   },
   "packages": [
@@ -21,6 +27,8 @@
       "artifact_sha256": "85658c1cff0ac8108b4df23ffcf103ffd9f58c5f79f82639bdacd11e45a25225",
       "appload_id": "external::puzzles",
       "directory": "puzzles",
+      "manifest": "external.manifest.json",
+      "entrypoint": "puzzles",
       "description": "Simon Tatham's portable puzzle collection."
     },
     {
@@ -29,6 +37,8 @@
       "artifact_sha256": "369d4ff779a6c0a31440dc3e5de675345218cc337e237a6e2027a2cdf51f7fde",
       "appload_id": "external::netsurf",
       "directory": "netsurf",
+      "manifest": "external.manifest.json",
+      "entrypoint": "netsurf",
       "description": "Lightweight web browser for simple and mostly static sites."
     },
     {
@@ -37,6 +47,8 @@
       "artifact_sha256": "b113c13af85620dabafafe308a54623b7af1dad3c91f4bcb8f9318f2c11436a0",
       "appload_id": "reMarkdown",
       "directory": "rmd",
+      "manifest": "manifest.json",
+      "entrypoint": "backend/entry",
       "description": "AppLoad-native Markdown editor with virtual and external keyboard support."
     }
   ]

@@ -9,6 +9,7 @@ after_pid=0
 require_paperboard=true
 require_paperterm=true
 require_chat=true
+core_only=false
 
 usage() {
   cat <<'EOF'
@@ -16,11 +17,16 @@ Verify that the Paper Pure UI is actively running through Xovi and AppLoad.
 
 Usage: verify-appload-runtime.sh [--host HOST] [--wait SECONDS]
                                   [--after-pid PID]
+                                  [--core-only]
                                   [--allow-missing-app APP]
 
 The check is read-only. It waits for a UI restart to settle, then requires an
 active Xovi-injected xochitl process, the Xovi message broker, installed
 Paperboard, PaperTerm, and Chat manifests, and a read-only root filesystem.
+
+--core-only verifies Xovi, AppLoad, the message broker, xochitl, and the root
+mount without requiring this repository's optional applications. It is for
+the reviewed Vellum application installer and fresh base-stack diagnostics.
 
 --after-pid requires xochitl to have a different process ID, proving that a
 scheduled UI restart actually completed. --allow-missing-app accepts
@@ -36,6 +42,7 @@ while (($#)); do
     --host) (($# >= 2)) || die '--host requires a value'; host="$2"; shift 2 ;;
     --wait) (($# >= 2)) || die '--wait requires a value'; wait_seconds="$2"; shift 2 ;;
     --after-pid) (($# >= 2)) || die '--after-pid requires a value'; after_pid="$2"; shift 2 ;;
+    --core-only) core_only=true; shift ;;
     --allow-missing-app)
       (($# >= 2)) || die '--allow-missing-app requires a value'
       case "$2" in
@@ -50,6 +57,12 @@ while (($#)); do
     *) die "unknown argument: $1" ;;
   esac
 done
+
+if $core_only; then
+  require_paperboard=false
+  require_paperterm=false
+  require_chat=false
+fi
 
 [[ "$wait_seconds" =~ ^[0-9]+$ ]] || die '--wait must be a nonnegative integer'
 [[ "$after_pid" =~ ^[0-9]+$ ]] || die '--after-pid must be a nonnegative integer'

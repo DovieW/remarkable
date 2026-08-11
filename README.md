@@ -23,6 +23,15 @@ The binding agent contract is [AGENTS.md](AGENTS.md). The owner walkthrough is
 [docs/agent-quickstart.md](docs/agent-quickstart.md). Local device details live
 only in ignored `PERSONAL.md`, created from `PERSONAL.example.md`.
 
+To add the three tested third-party applications after the Vellum/Xovi/AppLoad
+foundation is healthy, tell the agent:
+
+> Read `AGENTS.md` and `docs/reviewed-apps.md`. Install the reviewed Puzzles,
+> NetSurf, and reMarkdown set over physical USB, running the dry run first.
+
+The exact command path is documented in
+[Install the reviewed application set](docs/reviewed-apps.md).
+
 ## Safe order
 
 1. Sync or back up documents before enabling Developer Mode.
@@ -118,6 +127,8 @@ The command center also exposes the routine device and application workflows:
 scripts/remarkable status --host remarkable-usb
 scripts/remarkable smoke-test --host remarkable-usb
 scripts/remarkable ui menu
+scripts/remarkable apps list
+scripts/remarkable apps install --dry-run
 scripts/remarkable autostart status
 scripts/remarkable build all --clean
 scripts/remarkable package --version 2.1.0 --skip-build
@@ -133,6 +144,7 @@ Key guides:
 - [Recovery](docs/recovery.md)
 - [Backups](docs/backups.md)
 - [Custom software](docs/custom-software.md)
+- [Reviewed application installer](docs/reviewed-apps.md)
 - [Awesome reMarkable investigation](docs/awesome-remarkable-investigation.md)
 - [Stock UI improvements](docs/stock-ui.md)
 - [Guarded Xovi startup](docs/xovi-autostart.md)

@@ -91,6 +91,11 @@ process remained afterward.
 
 ## Puzzles, NetSurf, and reMarkdown
 
+For a new owner or agent, the concise guarded installation path is
+[`reviewed-apps.md`](reviewed-apps.md). It consumes the exact versions and
+hashes in `config/vellum-apps.json`, runs a dry-run-compatible transaction,
+backs up first, and verifies the core runtime after each change.
+
 Open AppLoad and select the desired application. Puzzles and NetSurf are
 external framebuffer applications; reMarkdown is an AppLoad-native QML
 application.

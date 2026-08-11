@@ -164,6 +164,12 @@ The stack in [docs/custom-software.md](docs/custom-software.md) is an observed
 example for OS `3.27.3.0`, not a universal installer. Revalidate all package
 constraints and artifact hashes before reproducing it on another tablet.
 
+If the owner asks for the repository's reviewed Puzzles, NetSurf, and
+reMarkdown set, read [docs/reviewed-apps.md](docs/reviewed-apps.md) and use the
+`scripts/remarkable apps` workflow. It is a fast path only for the exact
+manifested device/OS with an already healthy Vellum/Xovi/AppLoad foundation;
+do not broaden it into an unattended base-stack bootstrap.
+
 On the tested Paper Pure image, `/etc` is a volatile overlay. Do not treat
 custom files in `/etc/systemd/system` as durable. Lifecycle-managed services
 must keep their reviewed source under encrypted `/home` and be recreated by a

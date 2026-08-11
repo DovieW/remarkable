@@ -7,17 +7,21 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly ROOT
 host=remarkable-usb
 dry_run=false
+core_only=false
 
 usage() {
   cat <<'EOF'
 Recover Xovi/AppLoad through the physical Paper Pure USB connection.
 
-Usage: recover-appload-runtime.sh [--dry-run]
+Usage: recover-appload-runtime.sh [--dry-run] [--core-only]
 
 The recovery identifies the tablet, verifies compatibility, takes a backup,
 resets only xochitl's failed state, schedules one Xovi start, then verifies the
 complete AppLoad runtime invariant and application integrity. The tablet may
 need to be unlocked after the UI restart.
+
+--core-only verifies Xovi/AppLoad without requiring the repository's optional
+Paperboard, PaperTerm, and Chat applications.
 EOF
 }
 
@@ -26,6 +30,7 @@ die() { printf '%s: %s\n' "$PROGRAM_NAME" "$*" >&2; exit 1; }
 while (($#)); do
   case "$1" in
     --dry-run) dry_run=true; shift ;;
+    --core-only) core_only=true; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
@@ -52,6 +57,10 @@ if $dry_run; then
 fi
 
 "$ROOT/scripts/backup.sh" --host "$host"
-"$ROOT/scripts/restart-appload-runtime.sh" --host "$host"
-"$ROOT/scripts/device-smoke-test.sh" --host "$host"
+if $core_only; then
+  "$ROOT/scripts/restart-appload-runtime.sh" --host "$host" --core-only
+else
+  "$ROOT/scripts/restart-appload-runtime.sh" --host "$host"
+  "$ROOT/scripts/device-smoke-test.sh" --host "$host"
+fi
 printf 'AppLoad recovery verified. Unlock the tablet if the UI requests it.\n'

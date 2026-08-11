@@ -40,8 +40,15 @@ if (!compatibility.approved_os || !Object.keys(compatibility.approved_os).length
 }
 const vellumApps = JSON.parse(fs.readFileSync("config/vellum-apps.json", "utf8"));
 if (vellumApps.device.os !== "3.27.3.0" || vellumApps.launcher.version !== "0.5.3-r3" ||
+    vellumApps.artifact_base_url !== "https://packages.vellum.delivery/aarch64" ||
+    !/^[0-9a-f]{64}$/.test(vellumApps.launcher.artifact_sha256) ||
+    !/^[0-9a-f]{64}$/.test(vellumApps.launcher.upstream_extension_sha256) ||
+    !vellumApps.launcher.allowed_upgrade_from?.length ||
+    !vellumApps.launcher.preserved_extension_sha256?.length ||
+    vellumApps.launcher.preserved_extension_sha256.some((value) => !/^[0-9a-f]{64}$/.test(value)) ||
     vellumApps.packages.length !== 3 || vellumApps.packages.some((item) =>
-      !item.id || !item.version || !/^[0-9a-f]{64}$/.test(item.artifact_sha256))) {
+      !item.id || !item.version || !item.directory || !item.manifest || !item.entrypoint ||
+      !/^[0-9a-f]{64}$/.test(item.artifact_sha256))) {
   throw new Error("reviewed Vellum application manifest is invalid");
 }
 for (const path of [
@@ -84,6 +91,9 @@ grep -Fq "$xovi_start_path" deploy/tablet/xovi-autostart-activate.sh
 grep -Fq '/home/root/xovi/stock' deploy/tablet/xovi-autostart-activate.sh
 grep -Fq 'remarkable-xovi-autostart.service' scripts/manage-xovi-autostart.sh
 grep -Fq 'verify-appload-runtime.sh' scripts/manage-stock-ui.sh
+grep -Fq 'manage-reviewed-apps.sh' scripts/remarkable
+grep -Fq -- '--core-only' scripts/manage-reviewed-apps.sh
+grep -Fq 'vellum verify' scripts/manage-reviewed-apps.sh
 node -e 'const d=require("./config/stock-ui.json");if(d.device.os!=="3.27.3.0"||!d.packages.length||d.packages.some(p=>!p.id||!p.version))process.exit(1)'
 grep -Fq 'paperboard-tailscale-health.timer' deploy/tablet/paperboard-private-ssh-activate.sh
 if rg -F '/etc/systemd/system' scripts/install-paperboard-tailscale-service.sh \

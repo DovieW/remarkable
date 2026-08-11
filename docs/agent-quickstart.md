@@ -90,6 +90,12 @@ with upstream device and OS constraints. The repository's recorded KOReader
 stack worked on OS `3.27.3.0`; that does not establish compatibility with a
 newer release.
 
+If the exact tested Vellum/Xovi/AppLoad foundation is already healthy and the
+owner wants Puzzles, NetSurf, and reMarkdown, continue with
+[Install the reviewed application set](reviewed-apps.md). The agent can run its
+guarded dry run and installer without repeating the original Awesome-list
+investigation.
+
 ## Prepare longer agent sessions
 
 Read [Agent autonomy and physical boundaries](agent-autonomy.md). For a longer

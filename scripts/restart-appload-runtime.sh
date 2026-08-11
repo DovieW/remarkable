@@ -7,18 +7,21 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly ROOT
 host=remarkable-usb
 allow_missing=()
+core_only=false
 
 usage() {
   cat <<'EOF'
 Schedule one Xovi/AppLoad restart through the physical Paper Pure USB link.
 
 Usage: restart-appload-runtime.sh [--host remarkable-usb]
+                                  [--core-only]
                                   [--allow-missing-app APP]
 
 The helper records the current xochitl PID, schedules Xovi independently of
 the SSH session, and succeeds only after a different, healthy Xovi/AppLoad
-runtime is active. APP may be paperboard, paperterm, or chat for its uninstall
-path.
+runtime is active. --core-only does not require the repository's optional
+Paperboard, PaperTerm, or Chat apps. APP may be paperboard, paperterm, or chat
+for its uninstall path.
 EOF
 }
 
@@ -27,6 +30,7 @@ die() { printf '%s: %s\n' "$PROGRAM_NAME" "$*" >&2; exit 1; }
 while (($#)); do
   case "$1" in
     --host) (($# >= 2)) || die '--host requires a value'; host="$2"; shift 2 ;;
+    --core-only) core_only=true; shift ;;
     --allow-missing-app)
       (($# >= 2)) || die '--allow-missing-app requires a value'
       [[ "$2" == paperboard || "$2" == paperterm || "$2" == chat ]] || die 'unsupported application'
@@ -37,6 +41,8 @@ while (($#)); do
     *) die "unknown argument: $1" ;;
   esac
 done
+
+$core_only && allow_missing+=(--core-only)
 
 [[ "$host" == remarkable-usb ]] || die 'Xovi/AppLoad restarts require physical USB via remarkable-usb'
 ssh_options=(
