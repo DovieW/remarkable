@@ -35,6 +35,16 @@ send explicit nonempty payloads. The network worker also disables libcurl
 signals and the AppLoad receive loop retries interrupted reads. A physical
 STATUS-button test confirmed that the modal opens while Inkling remains loaded.
 
+Version `0.4.0` is built locally but has not been deployed because physical USB
+is disconnected. It pares the prompt down around interesting, non-generic
+replies; adds persistent selectors for GPT-5.6 Luna, Terra, and Sol plus normal
+or Fast/Priority routing; moves canvas persistence off the pen-up path; uses
+the ultra-fast display method while a stroke is active; and accepts only a Qt
+stylus device on the canvas so touch and palms cannot create strokes. A
+canceled stylus grab now completes its partial stroke and arms the five-second
+timer instead of silently losing the submission. These input and display
+changes still require physical acceptance on the tablet.
+
 ## Interaction design
 
 - The page fills the space between a compact toolbar and the answer panel.
@@ -53,7 +63,9 @@ STATUS-button test confirmed that the modal opens while Inkling remains loaded.
 - A deliberate Clear affects the page, not the displayed response or OpenAI
   conversation. There is intentionally no transcript, Send button, or Undo.
 - `STATUS` shows the model, exact current context use, app context limit,
-  fulfilled service tier, compaction count, and completed turn count.
+  selected and last fulfilled service tiers, compaction count, and completed
+  turn count. The modal also changes the model and requested service tier;
+  both choices persist across app and tablet restarts.
 - `COMPACT` immediately compacts the durable conversation. `CLEAR CHAT`
   deletes it and starts fresh without clearing the canvas. `PROMPT` shows the
   exact prompt loaded by the backend; none of these operations has a
@@ -72,13 +84,13 @@ full page asks the owner to clear it rather than silently dropping old marks.
 
 ## OpenAI behavior
 
-The backend makes direct HTTPS requests to the OpenAI API with these fixed
-settings:
+The backend makes direct HTTPS requests to the OpenAI API. The status modal
+selects one of these strictly allowed request profiles:
 
 ```text
-model: gpt-5.6-luna
+model: gpt-5.6-luna | gpt-5.6-terra | gpt-5.6-sol
 reasoning.effort: low
-service_tier: fast
+service_tier: auto (NORMAL) | fast (FAST / PRIORITY)
 image detail: original
 max output tokens: 320
 ```
@@ -95,8 +107,10 @@ every Responses API request. Each user turn contains the complete current page
 as an original-detail PNG. The system instructions are the reviewed,
 version-controlled [`src/inkling/prompt.txt`](../src/inkling/prompt.txt).
 
-The prompt asks for playful, specific, generally short plain-text replies. It
-explicitly permits `hmm`, `...`, or genuine silence. Exact model output
+The reduced prompt asks for specific, curious, witty, surprising, or gently
+provocative plain-text replies and explicitly rejects generic encouragement,
+canned friendliness, therapy-speak, summaries, and empty follow-up questions.
+It permits `hmm`, `...`, or genuine silence. Exact model output
 `<SILENCE>` becomes an empty answer panel; the token itself is never shown.
 It also states directly that ordinary handwritten words and sentences are the
 user's normal language and should be answered for their meaning.
@@ -139,10 +153,11 @@ returned to the Responses API before the model's short textual follow-up.
 ## Architecture and data flow
 
 ```text
-stylus/touch -> incremental QML ink + normalized strokes -> 5-second idle timer
-             -> local Unix socket -> C backend -> PNG page render
-             -> OpenAI Responses API + durable Conversation
-             -> newest text only -> QML answer panel
+stylus -> stylus-only Qt handler -> ultra-fast incremental QML ink
+       -> normalized strokes -> deferred local persistence -> 5-second timer
+       -> local Unix socket -> C backend -> PNG page render
+       -> OpenAI Responses API + durable Conversation
+       -> newest text only -> QML answer panel
 ```
 
 The QML frontend is compiled into `resources.rcc`. A small aarch64 C backend
@@ -217,8 +232,10 @@ On another tablet or OS image, verify in order:
 
 1. The normal `xochitl`/Xovi/AppLoad/read-only-root invariant after deployment.
 2. Physical launch and return without a `xochitl` restart.
-3. Drawing, erasing, clearing, orientation, and five-second inactivity behavior.
-4. One live low-reasoning Fast-tier response using the configured model.
+3. Stylus drawing latency, palm rejection, erasing, clearing, orientation, and
+   five-second inactivity behavior, including a stroke canceled at an edge.
+4. One live low-reasoning response after each model and tier selection, with
+   persistence verified after closing and reopening Inkling.
 5. Persistence across app close, and later across a separately approved reboot.
 6. A controlled `forget_everything` test only if the owner accepts deletion of
    that test conversation.

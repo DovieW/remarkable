@@ -32,9 +32,12 @@ Rectangle {
     property bool promptModalVisible: false
     property bool statsLoading: false
     property string statsModel: "openai/gpt-5.6-luna"
+    property string selectedModel: "gpt-5.6-luna"
     property int statsContextTokens: 0
     property int statsContextLimit: 128000
-    property string statsServiceTier: "fast (requested)"
+    property string statsServiceTier: "fast/priority"
+    property string selectedServiceTier: "fast"
+    property string statsLastServiceTier: "not yet observed"
     property int statsCompactions: 0
     property int statsTurns: 0
     property string promptContents: ""
@@ -61,6 +64,9 @@ Rectangle {
             surface_height: drawingSurface.height
         }))
     }
+    function schedulePersist() {
+        persistTimer.restart()
+    }
     function fullRefresh(reason) {
         partialChanges = 0
         ghostBuster.forceClearNow(reason)
@@ -79,6 +85,42 @@ Rectangle {
         pendingSegments.push({ tool: tool, first: first, second: second })
         inkCanvas.requestPaint()
     }
+    function beginStroke(x, y) {
+        idleTimer.stop()
+        var point = { x: x / drawingSurface.width, y: y / drawingSurface.height }
+        currentStroke = { tool: activeTool, points: [point] }
+        queueInkSegment(activeTool, point, point)
+    }
+    function extendStroke(x, y) {
+        if (!currentStroke) return
+        var points = currentStroke.points
+        var next = {
+            x: Math.max(0, Math.min(1, x / drawingSurface.width)),
+            y: Math.max(0, Math.min(1, y / drawingSurface.height))
+        }
+        var last = points[points.length - 1]
+        var dx = (next.x - last.x) * drawingSurface.width
+        var dy = (next.y - last.y) * drawingSurface.height
+        if (dx * dx + dy * dy < 2.25 || points.length >= 1000) return
+        points.push(next)
+        queueInkSegment(currentStroke.tool, last, next)
+    }
+    function finishStroke() {
+        if (!currentStroke) return
+        var rows = strokes.slice(0)
+        if (rows.length >= 256) {
+            currentStroke = null
+            statusError = true
+            statusText = "page is full; clear it to continue"
+            redraw()
+            return
+        }
+        rows.push(currentStroke)
+        strokes = rows
+        currentStroke = null
+        noteChanged()
+        armIdle()
+    }
     function armIdle() {
         idleTimer.stop()
         if (!shuttingDown && !statusModalVisible && !promptModalVisible && dirty && hasMarks() && !busy) idleTimer.start()
@@ -87,7 +129,7 @@ Rectangle {
         revision += 1
         dirty = true
         visualChanged()
-        persistState()
+        schedulePersist()
     }
     function submitIfIdle() {
         if (shuttingDown || busy || !dirty || !hasMarks() || revision === lastSubmittedRevision) return
@@ -144,9 +186,12 @@ Rectangle {
         try {
             var stats = JSON.parse(contents)
             statsModel = stats.model || statsModel
+            selectedModel = statsModel.replace("openai/", "")
             statsContextTokens = Number(stats.context_tokens) || 0
             statsContextLimit = Number(stats.context_limit) || 128000
-            statsServiceTier = stats.service_tier || "fast (requested)"
+            statsServiceTier = stats.service_tier || "fast/priority"
+            selectedServiceTier = statsServiceTier === "normal" ? "normal" : "fast"
+            statsLastServiceTier = stats.last_service_tier || "not yet observed"
             statsCompactions = Number(stats.compactions) || 0
             statsTurns = Number(stats.turns) || 0
             statsLoading = false
@@ -167,6 +212,13 @@ Rectangle {
         endpoint.sendMessage(3, "status")
         fullRefresh("inkling status opened")
     }
+    function updateSettings(model, tier) {
+        selectedModel = model
+        selectedServiceTier = tier
+        conversationBusy = true
+        statusText = "saving settings"
+        endpoint.sendMessage(7, JSON.stringify({ model: model, service_tier: tier }))
+    }
     function clearConversationFinished(message) {
         latestReply = ""
         busy = false
@@ -183,6 +235,7 @@ Rectangle {
         if (shuttingDown) return
         shuttingDown = true
         idleTimer.stop()
+        persistTimer.stop()
         persistState()
         endpoint.terminate()
     }
@@ -222,6 +275,7 @@ Rectangle {
     }
 
     Timer { id: idleTimer; interval: 5000; repeat: false; onTriggered: root.submitIfIdle() }
+    Timer { id: persistTimer; interval: 80; repeat: false; onTriggered: root.persistState() }
 
     function addModelVector(contents) {
         try {
@@ -260,7 +314,10 @@ Rectangle {
         }
     }
 
-    DisplayMethodArea { anchors.fill: parent; displayMethod: DisplayMethodArea.Content }
+    DisplayMethodArea {
+        anchors.fill: parent
+        displayMethod: currentStroke ? DisplayMethodArea.UFast : DisplayMethodArea.Content
+    }
 
     Rectangle {
         id: toolbar
@@ -370,44 +427,16 @@ Rectangle {
                 }
             }
         }
-        MouseArea {
+        PointHandler {
             id: penInput
-            anchors.fill: parent
-            preventStealing: true
-            onPressed: function(mouse) {
-                idleTimer.stop()
-                var point = { x: mouse.x / width, y: mouse.y / height }
-                currentStroke = { tool: activeTool, points: [point] }
-                root.queueInkSegment(activeTool, point, point)
+            acceptedDevices: PointerDevice.Stylus
+            onActiveChanged: {
+                if (active) root.beginStroke(point.position.x, point.position.y)
+                else root.finishStroke()
             }
-            onPositionChanged: function(mouse) {
-                if (!pressed || !currentStroke) return
-                var points = currentStroke.points
-                var next = { x: Math.max(0, Math.min(1, mouse.x / width)), y: Math.max(0, Math.min(1, mouse.y / height)) }
-                var last = points[points.length - 1]
-                var dx = (next.x - last.x) * width, dy = (next.y - last.y) * height
-                if (dx * dx + dy * dy < 2.25) return
-                if (points.length >= 1000) return
-                points.push(next)
-                root.queueInkSegment(currentStroke.tool, last, next)
+            onPointChanged: {
+                if (active) root.extendStroke(point.position.x, point.position.y)
             }
-            onReleased: function(mouse) {
-                if (!currentStroke) return
-                var rows = strokes.slice(0)
-                if (rows.length >= 256) {
-                    currentStroke = null
-                    statusError = true
-                    statusText = "page is full; clear it to continue"
-                    root.redraw()
-                    return
-                }
-                rows.push(currentStroke)
-                strokes = rows
-                currentStroke = null
-                root.noteChanged()
-                root.armIdle()
-            }
-            onCanceled: { currentStroke = null; root.redraw() }
         }
     }
 
@@ -450,8 +479,8 @@ Rectangle {
 
         Rectangle {
             anchors.centerIn: parent
-            width: Math.min(parent.width - 80 * unit, 900 * unit)
-            height: Math.min(parent.height - 80 * unit, 760 * unit)
+            width: Math.min(parent.width - 80 * unit, 980 * unit)
+            height: Math.min(parent.height - 80 * unit, 900 * unit)
             color: paper
             border.color: ink
             border.width: 3 * unit
@@ -468,20 +497,86 @@ Rectangle {
                 anchors.left: parent.left; anchors.right: parent.right
                 anchors.leftMargin: 42 * unit; anchors.rightMargin: 42 * unit
                 anchors.top: parent.top; anchors.topMargin: 105 * unit
-                spacing: 20 * unit
+                spacing: 12 * unit
+
+                Item {
+                    width: parent.width; height: 52 * unit
+                    Text {
+                        anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
+                        text: "MODEL"; color: muted
+                        font.family: "Noto Mono"; font.pixelSize: 14 * unit; font.bold: true
+                    }
+                    Row {
+                        anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                        spacing: 10 * unit
+                        Repeater {
+                            model: ["gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol"]
+                            Rectangle {
+                                required property string modelData
+                                width: 188 * unit; height: 44 * unit
+                                color: selectedModel === modelData ? ink : paper
+                                border.color: ink; border.width: 2 * unit
+                                opacity: conversationBusy ? 0.4 : 1.0
+                                Text {
+                                    anchors.centerIn: parent; text: modelData.replace("gpt-5.6-", "").toUpperCase()
+                                    color: parent.color === ink ? paper : ink
+                                    font.family: "Noto Mono"; font.pixelSize: 13 * unit; font.bold: true
+                                }
+                                MouseArea {
+                                    anchors.fill: parent; enabled: !conversationBusy
+                                    onClicked: root.updateSettings(modelData, selectedServiceTier)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Item {
+                    width: parent.width; height: 52 * unit
+                    Text {
+                        anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
+                        text: "SERVICE TIER"; color: muted
+                        font.family: "Noto Mono"; font.pixelSize: 14 * unit; font.bold: true
+                    }
+                    Row {
+                        anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                        spacing: 10 * unit
+                        Repeater {
+                            model: [
+                                { value: "normal", label: "NORMAL" },
+                                { value: "fast", label: "FAST / PRIORITY" }
+                            ]
+                            Rectangle {
+                                required property var modelData
+                                width: 287 * unit; height: 44 * unit
+                                color: selectedServiceTier === modelData.value ? ink : paper
+                                border.color: ink; border.width: 2 * unit
+                                opacity: conversationBusy ? 0.4 : 1.0
+                                Text {
+                                    anchors.centerIn: parent; text: modelData.label
+                                    color: parent.color === ink ? paper : ink
+                                    font.family: "Noto Mono"; font.pixelSize: 13 * unit; font.bold: true
+                                }
+                                MouseArea {
+                                    anchors.fill: parent; enabled: !conversationBusy
+                                    onClicked: root.updateSettings(selectedModel, modelData.value)
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Repeater {
                     model: [
-                        { label: "MODEL", value: statsModel },
                         { label: "CONTEXT USED", value: statsLoading ? "refreshing..." : ((statsContextLimit > 0 ? (100 * statsContextTokens / statsContextLimit).toFixed(1) : "0.0") + "%   " + statsContextTokens + " / " + statsContextLimit + " tokens") },
                         { label: "CONTEXT WINDOW", value: statsContextLimit + " tokens (standard)" },
-                        { label: "SERVICE TIER", value: statsServiceTier },
+                        { label: "LAST ROUTING", value: statsLastServiceTier },
                         { label: "COMPACTIONS", value: String(statsCompactions) },
                         { label: "TURNS", value: String(statsTurns) }
                     ]
                     Item {
                         required property var modelData
-                        width: parent.width; height: 56 * unit
+                        width: parent.width; height: 48 * unit
                         Text {
                             anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
                             width: 245 * unit
