@@ -43,8 +43,10 @@ else
 fi
 read -r -a compiler <<<"$CC"
 read -r -a json_c_cflags <<<"$(pkg-config --cflags json-c)"
-"${compiler[@]}" -std=c11 -Os -Wall -Wextra -Werror "${json_c_cflags[@]}" \
-  "$ROOT/src/inkling/backend/inkling-backend.c" -lcurl -ljson-c -lpthread \
+read -r -a cairo_cflags <<<"$(pkg-config --cflags cairo)"
+read -r -a cairo_libs <<<"$(pkg-config --libs cairo)"
+"${compiler[@]}" -std=c11 -Os -Wall -Wextra -Werror "${json_c_cflags[@]}" "${cairo_cflags[@]}" \
+  "$ROOT/src/inkling/backend/inkling-backend.c" -lcurl -ljson-c -lpthread "${cairo_libs[@]}" \
   -o "$build_directory/backend/entry"
 for required in manifest.json resources.rcc icon.png prompt.txt backend/entry; do
   [[ -s "$build_directory/$required" ]] || die "Inkling bundle is incomplete: $required"

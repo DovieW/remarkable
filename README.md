@@ -92,8 +92,7 @@ arrives. See [Chat](docs/chat.md).
 Inkling is a handwriting-first OpenAI conversation: pause for five seconds to
 send the current page, then see only the newest short text response. Its full
 design, privacy model, build, and lifecycle are in [Inkling](docs/inkling.md).
-It is implemented in the repository but has not yet been deployed or accepted
-on physical hardware.
+Version `0.1.3` is deployed and accepted on the documented Paper Pure baseline.
 
 ## Relay and remote
 

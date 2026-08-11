@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include <cairo.h>
 #include <curl/curl.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -446,6 +447,100 @@ static json_object *build_response_request(const char *conversation, const char 
     return root;
 }
 
+static cairo_status_t append_png(void *opaque, const unsigned char *contents, unsigned int length) {
+    struct buffer *target = opaque;
+    size_t needed = target->length + (size_t)length;
+    char *next;
+    if (needed > MAX_IMAGE) return CAIRO_STATUS_WRITE_ERROR;
+    if (needed > target->capacity) {
+        size_t capacity = target->capacity ? target->capacity : 4096U;
+        while (capacity < needed) capacity *= 2U;
+        next = realloc(target->data, capacity);
+        if (!next) return CAIRO_STATUS_NO_MEMORY;
+        target->data = next;
+        target->capacity = capacity;
+    }
+    memcpy(target->data + target->length, contents, length);
+    target->length = needed;
+    return CAIRO_STATUS_SUCCESS;
+}
+
+static double bounded_coordinate(json_object *point, const char *name) {
+    json_object *value = NULL;
+    double coordinate;
+    if (!point || !json_object_object_get_ex(point, name, &value)) return 0.0;
+    coordinate = json_object_get_double(value);
+    if (coordinate < 0.0) return 0.0;
+    if (coordinate > 1.0) return 1.0;
+    return coordinate;
+}
+
+static int render_canvas_png(unsigned char **output, size_t *output_length) {
+    size_t canvas_length = 0, stroke_index;
+    char *canvas_text = read_file(CANVAS_PATH, MAX_MESSAGE, &canvas_length);
+    json_object *canvas = NULL, *strokes = NULL, *field = NULL;
+    int width = 1404, height = 1100;
+    cairo_surface_t *surface = NULL;
+    cairo_t *context = NULL;
+    struct buffer png = {0};
+    int result = -1;
+    if (!canvas_text || !canvas_length) goto done;
+    canvas = json_tokener_parse(canvas_text);
+    if (!canvas || json_object_get_type(canvas) != json_type_object ||
+        !json_object_object_get_ex(canvas, "strokes", &strokes) || json_object_get_type(strokes) != json_type_array) goto done;
+    if (json_object_object_get_ex(canvas, "surface_width", &field)) width = json_object_get_int(field);
+    if (json_object_object_get_ex(canvas, "surface_height", &field)) height = json_object_get_int(field);
+    if (width < 320 || width > 2400 || height < 320 || height > 2400 || (long)width * height > 4500000L) goto done;
+    surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+    if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) goto done;
+    context = cairo_create(surface);
+    if (cairo_status(context) != CAIRO_STATUS_SUCCESS) goto done;
+    cairo_set_source_rgb(context, 1.0, 1.0, 1.0);
+    cairo_paint(context);
+    cairo_set_line_cap(context, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(context, CAIRO_LINE_JOIN_ROUND);
+    for (stroke_index = 0; stroke_index < json_object_array_length(strokes) && stroke_index < 256U; stroke_index++) {
+        json_object *stroke = json_object_array_get_idx(strokes, stroke_index), *points = NULL, *tool = NULL;
+        size_t point_index, point_count;
+        int eraser = 0;
+        if (!stroke || !json_object_object_get_ex(stroke, "points", &points) || json_object_get_type(points) != json_type_array) continue;
+        if (json_object_object_get_ex(stroke, "tool", &tool) && json_object_get_type(tool) == json_type_string)
+            eraser = !strcmp(json_object_get_string(tool), "eraser");
+        point_count = json_object_array_length(points);
+        if (!point_count) continue;
+        cairo_set_source_rgb(context, eraser ? 1.0 : 0.09, eraser ? 1.0 : 0.09, eraser ? 1.0 : 0.075);
+        cairo_set_line_width(context, eraser ? 18.0 : 3.2);
+        for (point_index = 0; point_index < point_count && point_index < 1000U; point_index++) {
+            json_object *point = json_object_array_get_idx(points, point_index);
+            double x = bounded_coordinate(point, "x") * width;
+            double y = bounded_coordinate(point, "y") * height;
+            if (!point_index) cairo_move_to(context, x, y); else cairo_line_to(context, x, y);
+        }
+        if (point_count == 1U) {
+            json_object *point = json_object_array_get_idx(points, 0);
+            cairo_new_sub_path(context);
+            cairo_arc(context, bounded_coordinate(point, "x") * width, bounded_coordinate(point, "y") * height,
+                      eraser ? 9.0 : 1.6, 0.0, 6.283185307179586);
+            cairo_fill(context);
+        } else {
+            cairo_stroke(context);
+        }
+    }
+    cairo_surface_flush(surface);
+    if (cairo_surface_write_to_png_stream(surface, append_png, &png) != CAIRO_STATUS_SUCCESS || png.length < 24U) goto done;
+    *output = (unsigned char *)png.data;
+    *output_length = png.length;
+    png.data = NULL;
+    result = 0;
+done:
+    free(png.data);
+    if (context) cairo_destroy(context);
+    if (surface) cairo_surface_destroy(surface);
+    if (canvas) json_object_put(canvas);
+    free(canvas_text);
+    return result;
+}
+
 static int append_text(char **target, size_t *length, const char *text) {
     size_t addition = strlen(text), separator = *length ? 1U : 0U;
     char *next;
@@ -515,7 +610,7 @@ fail:
 }
 
 static int perform_turn(unsigned long revision, const char *key) {
-    char image_path[512], conversation[241];
+    char conversation[241];
     size_t image_length = 0, prompt_length = 0;
     unsigned char *image_bytes = NULL;
     char *encoded = NULL, *prompt = NULL, *safety_id = NULL;
@@ -524,9 +619,8 @@ static int perform_turn(unsigned long revision, const char *key) {
     long status = 0;
     char *reply = NULL, *final_line = NULL, *tier = NULL;
     int result = -1;
-    snprintf(image_path, sizeof(image_path), DATA_DIR "/submission-%lu.png", revision);
-    image_bytes = (unsigned char *)read_file(image_path, MAX_IMAGE, &image_length);
-    if (!image_bytes || image_length < 24 || memcmp(image_bytes + 1, "PNG", 3)) goto done;
+    (void)revision;
+    if (render_canvas_png(&image_bytes, &image_length)) goto done;
     prompt = read_file(PROMPT_PATH, MAX_PROMPT, &prompt_length);
     if (!prompt || !prompt_length || load_conversation(key, conversation)) goto done;
     encoded = base64_encode(image_bytes, image_length);
@@ -548,7 +642,6 @@ static int perform_turn(unsigned long revision, const char *key) {
     }
     result = 0;
 done:
-    unlink(image_path);
     if (request) json_object_put(request);
     free(image_bytes);
     free(encoded);

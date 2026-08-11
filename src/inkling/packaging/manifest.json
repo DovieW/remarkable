@@ -3,7 +3,7 @@
   "loadsBackend": true,
   "entry": "/qml/Main.qml",
   "id": "inkling",
-  "version": "0.1.0",
+  "version": "0.1.3",
   "supportsScaling": true,
   "canHaveMultipleFrontends": false
 }

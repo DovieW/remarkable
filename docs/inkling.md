@@ -7,15 +7,19 @@ plain-text answer. There is no Send button and no transcript browser.
 
 ## Current status
 
-The application is designed and implemented in this repository as an AppLoad
-bundle. Its aarch64 backend cross-compiles against the reviewed Paper Pure SDK,
-and its bundle, manifest, resources, icon, prompt, deployment, configuration,
-rollback, removal, and release-package paths have host-side checks.
+Inkling `0.1.3` is installed on the tested Paper Pure running OS `3.27.3.0`.
+Its aarch64 bundle, credential boundary, launch, drawing, five-second auto-send,
+live GPT-5.6 Luna response, visible reply, exit, and post-exit runtime invariant
+were accepted over physical USB on August 11, 2026.
 
-**Inkling has not been deployed to the tablet.** Its UI, pen latency, hardware
-eraser behavior, network request, and AppLoad lifecycle remain device
-acceptance tests. The repository must not describe those as verified until an
-owner explicitly authorizes deployment and they are observed on the tablet.
+The first live test found that Qt's `grabToImage` compositor-layer path can
+crash `xochitl` on this image. Version `0.1.1` replaced it with backend-side
+Cairo rendering from normalized strokes; the repeated live test completed
+without a `xochitl` restart. Version `0.1.2` kept the explicit EXIT button clear
+of AppLoad's top-right swipe hint. Version `0.1.3` stops every QML timer before
+unload so a delayed idle callback cannot revive the AppLoad endpoint after
+EXIT. The diagnostic conversation and local test page were deleted afterward,
+leaving the installed app fresh.
 
 ## Interaction design
 
@@ -85,13 +89,14 @@ hiding server-side history.
 
 ```text
 stylus/touch -> QML normalized strokes -> 5-second idle timer
-             -> PNG page capture -> local Unix socket -> C backend
+             -> local Unix socket -> C backend -> PNG page render
              -> OpenAI Responses API + durable Conversation
              -> newest text only -> QML answer panel
 ```
 
 The QML frontend is compiled into `resources.rcc`. A small aarch64 C backend
-uses AppLoad's local `SOCK_SEQPACKET` broker, libcurl, json-c, and pthreads. The
+uses AppLoad's local `SOCK_SEQPACKET` broker, Cairo, libcurl, json-c, and
+pthreads. The
 network worker never blocks drawing. A new stroke made while a response is in
 flight becomes dirty and starts its own five-second wait after that response
 finishes.
@@ -104,8 +109,9 @@ Tablet paths are intentionally separated:
 /home/root/.local/share/inkling/                canvas, reply, IDs, rollback data
 ```
 
-Submission PNGs are temporary and deleted after success or failure. The API
-key is read into a bounded buffer for a request worker, never sent to the QML
+Submission PNGs are rendered in backend memory from the persisted normalized
+strokes; Inkling does not use Qt's compositor-layer capture path. The API key
+is read into a bounded buffer for a request worker, never sent to the QML
 frontend, and zeroed afterward. Inkling uses a stable random anonymous safety
 identifier rather than tablet identity. API errors shown in the UI are generic
 and do not include credentials, response bodies, or conversation IDs.
@@ -138,9 +144,7 @@ build/inkling-tatsu/
 `scripts/remarkable check release` also cross-builds Inkling and includes a
 reproducible, checksummed `inkling-VERSION-tatsu.tar.gz` archive.
 
-## Future deployment procedure
-
-These commands are documentation, not evidence that deployment occurred:
+## Deployment procedure
 
 ```bash
 scripts/remarkable build inkling --clean
@@ -158,7 +162,7 @@ restarts Xovi only through the reviewed USB helper, and checks the full runtime
 invariant. Credential configuration transfers an owner-only regular file
 without printing it and does not place it in the application bundle.
 
-The first authorized device session must verify, in order:
+On another tablet or OS image, verify in order:
 
 1. The normal `xochitl`/Xovi/AppLoad/read-only-root invariant after deployment.
 2. Physical launch and return without a `xochitl` restart.
@@ -168,7 +172,7 @@ The first authorized device session must verify, in order:
 6. A controlled `forget_everything` test only if the owner accepts deletion of
    that test conversation.
 
-Do not claim hardware-eraser integration yet. The on-screen eraser is complete;
+Hardware-eraser integration remains unverified. The on-screen eraser is complete;
 mapping the Paper Pure eraser end needs a runtime input-event probe and should
 be added only after its event semantics are observed without weakening normal
 touch handling.

@@ -8,7 +8,7 @@ Rectangle {
     color: paper
     focus: true
     signal close
-    function unloading() { persistState(); endpoint.terminate() }
+    function unloading() { exitApp() }
 
     readonly property color ink: "#171713"
     readonly property color paper: "#ffffff"
@@ -30,6 +30,7 @@ Rectangle {
     property int lastSubmittedRevision: 0
     property bool clearArmed: false
     property bool restored: false
+    property bool shuttingDown: false
 
     function copyArray(value) { return value ? value.slice(0) : [] }
     function hasMarks() { return strokes.length > 0 || (currentStroke && currentStroke.points.length > 0) }
@@ -42,13 +43,15 @@ Rectangle {
             reply_on_right: replyOnRight,
             dirty: dirty,
             revision: revision,
-            last_submitted_revision: lastSubmittedRevision
+            last_submitted_revision: lastSubmittedRevision,
+            surface_width: drawingSurface.width,
+            surface_height: drawingSurface.height
         }))
     }
     function redraw() { inkCanvas.requestPaint(); ghostBuster.forceClearNow("inkling canvas") }
     function armIdle() {
         idleTimer.stop()
-        if (dirty && hasMarks() && !busy) idleTimer.start()
+        if (!shuttingDown && dirty && hasMarks() && !busy) idleTimer.start()
     }
     function noteChanged() {
         revision += 1
@@ -56,24 +59,15 @@ Rectangle {
         persistState()
     }
     function submitIfIdle() {
-        if (busy || !dirty || !hasMarks() || revision === lastSubmittedRevision) return
+        if (shuttingDown || busy || !dirty || !hasMarks() || revision === lastSubmittedRevision) return
         var submittedRevision = revision
         busy = true
         statusError = false
         statusText = "thinking"
-        drawingSurface.grabToImage(function(result) {
-            var path = "/home/root/.local/share/inkling/submission-" + submittedRevision + ".png"
-            if (!result.saveToFile(path)) {
-                busy = false
-                statusError = true
-                statusText = "could not capture page"
-                return
-            }
-            lastSubmittedRevision = submittedRevision
-            dirty = false
-            persistState()
-            endpoint.sendMessage(2, String(submittedRevision))
-        })
+        lastSubmittedRevision = submittedRevision
+        dirty = false
+        persistState()
+        endpoint.sendMessage(2, String(submittedRevision))
     }
     function clearPage() {
         strokes = []
@@ -114,6 +108,14 @@ Rectangle {
         ghostBuster.forceClearNow("inkling response")
         persistState()
         armIdle()
+    }
+    function exitApp() {
+        if (shuttingDown) return
+        shuttingDown = true
+        idleTimer.stop()
+        clearTimer.stop()
+        persistState()
+        endpoint.terminate()
     }
 
     AppLoad {
@@ -188,11 +190,11 @@ Rectangle {
         }
         Rectangle {
             id: exitButton
-            anchors.right: parent.right; anchors.rightMargin: 16 * unit; anchors.verticalCenter: parent.verticalCenter
+            anchors.right: parent.right; anchors.rightMargin: 180 * unit; anchors.verticalCenter: parent.verticalCenter
             width: 82 * unit; height: 44 * unit
             color: exitTap.pressed ? paper : ink; border.color: ink; border.width: 2 * unit
             Text { anchors.centerIn: parent; text: "EXIT"; color: parent.color === ink ? paper : ink; font.family: "Noto Mono"; font.pixelSize: 13 * unit; font.bold: true }
-            MouseArea { id: exitTap; anchors.fill: parent; onClicked: { root.persistState(); endpoint.terminate() } }
+            MouseArea { id: exitTap; anchors.fill: parent; onClicked: root.exitApp() }
         }
     }
 
