@@ -58,6 +58,17 @@ the safest next experiment is a small C++ `QQuickItem` scene-graph ink surface.
 A direct QTFB/framebuffer frontend is a larger fallback if that remains too
 slow. Exact parity with the stock proprietary ink pipeline is not assumed.
 
+Version `0.5.0` is the host-built native-renderer candidate. It moves stylus
+sampling and stroke geometry into a C++ `QQuickItem`, renders triangle-strip
+strokes directly in Qt's scene graph, and crosses into QML only when a stroke
+finishes. The native item rejects synthesized mouse events and does not accept
+touch events. Existing normalized stroke persistence, submission, model tools,
+and the 256/1,000 state bounds are unchanged. The matching reviewed AppLoad
+adapter registers the native QML type; Inkling loads it dynamically and keeps
+the `0.4.3` Canvas/input path as a launch-safe fallback. STATUS reports which
+renderer is active. This candidate cross-builds for aarch64, but it has not
+been installed or physically latency-tested because the tablet was unplugged.
+
 ## Interaction design
 
 - The page fills the space between a compact toolbar and the answer panel.
@@ -166,7 +177,8 @@ returned to the Responses API before the model's short textual follow-up.
 ## Architecture and data flow
 
 ```text
-stylus -> stylus-only Qt handler -> ultra-fast incremental QML ink
+stylus -> native C++ input filter -> scene-graph triangle-strip ink
+       -> completed stroke crosses into QML only at pen-up
        -> normalized strokes -> deferred local persistence -> 5-second timer
        -> local Unix socket -> C backend -> PNG page render
        -> OpenAI Responses API + durable Conversation
@@ -179,6 +191,12 @@ pthreads. The
 network worker never blocks drawing. A new stroke made while a response is in
 flight becomes dirty and starts its own five-second wait after that response
 finishes.
+
+The native ink item is deliberately compiled into this repository's pinned
+AppLoad adapter, not shipped as an unreviewed per-app plugin. AppLoad registers
+application resource bundles but has no supported per-app native QML plugin
+loader. Dynamic creation lets the same Inkling bundle fall back to Canvas if
+the adapter is absent or an older adapter is restored.
 
 Tablet paths are intentionally separated:
 
@@ -205,7 +223,10 @@ The pinned SDK location can be overridden with `REMARKABLE_SDK_ROOT`:
 ```bash
 scripts/remarkable build inkling --clean
 scripts/test-inkling.sh
+scripts/build-appload-control.sh
 file build/inkling-tatsu/backend/entry
+file build/appload-control/appload/xovi/appload.so
+sha256sum -c build/appload-control/appload.so.sha256
 ```
 
 The expected backend is an aarch64 ELF. The completed runtime bundle is:
@@ -225,32 +246,39 @@ reproducible, checksummed `inkling-VERSION-tatsu.tar.gz` archive.
 
 ## Deployment procedure
 
+The ordinary command deploys the application bundle and therefore remains
+usable with the Canvas fallback. To activate `0.5.0`'s native renderer, build
+both reviewed artifacts and use the combined USB-only deployment:
+
 ```bash
 scripts/remarkable build inkling --clean
-scripts/deploy-inkling.sh --host remarkable-usb --dry-run
-scripts/deploy-inkling.sh --host remarkable-usb
-scripts/configure-inkling.sh \
-  --host remarkable-usb \
-  --key-file secrets/inkling-openai-key
+scripts/build-appload-control.sh
+scripts/deploy-inkling-native.sh --host remarkable-usb --dry-run
+scripts/deploy-inkling-native.sh --host remarkable-usb
 ```
 
 Deployment fails closed unless the physical USB target identifies as
 `imx93-tatsu`, `aarch64`, and an approved OS. It runs a verified backup before
-writing, stages and atomically swaps the bundle, retains one rollback bundle,
-restarts Xovi only through the reviewed USB helper, and checks the full runtime
-invariant. Credential configuration transfers an owner-only regular file
-without printing it and does not place it in the application bundle.
+writing. The combined path copies the fallback-capable app without restarting,
+then checksum-verifies and atomically replaces the adapter, takes the one
+USB-only Xovi restart, and checks the full runtime invariant. If the new adapter
+cannot activate cleanly, its installer restores the previous adapter and
+re-verifies the runtime; Inkling remains launchable through Canvas. The existing
+owner-only API key and conversation data are preserved, so a key configuration
+step is not required for this upgrade.
 
 On another tablet or OS image, verify in order:
 
 1. The normal `xochitl`/Xovi/AppLoad/read-only-root invariant after deployment.
 2. Physical launch and return without a `xochitl` restart.
-3. Stylus drawing latency, palm rejection, erasing, clearing, orientation, and
+3. STATUS says `INK RENDERER: native scene graph` rather than `QML Canvas
+   fallback`.
+4. Stylus drawing latency, palm rejection, erasing, clearing, orientation, and
    five-second inactivity behavior, including a stroke canceled at an edge.
-4. One live low-reasoning response after each model and tier selection, with
+5. One live low-reasoning response after each model and tier selection, with
    persistence verified after closing and reopening Inkling.
-5. Persistence across app close, and later across a separately approved reboot.
-6. A controlled `forget_everything` test only if the owner accepts deletion of
+6. Persistence across app close, and later across a separately approved reboot.
+7. A controlled `forget_everything` test only if the owner accepts deletion of
    that test conversation.
 
 Hardware-eraser integration remains unverified. The on-screen eraser is complete;
@@ -266,6 +294,18 @@ After a future deployment, rollback remains physical-USB-only:
 scripts/rollback-inkling.sh --host remarkable-usb --dry-run
 scripts/rollback-inkling.sh --host remarkable-usb
 ```
+
+Rolling back Inkling restores the previous app bundle; the extra registered
+native type then remains dormant. To also restore the exact previous AppLoad
+adapter, use the timestamped backup retained by the adapter installer:
+
+```bash
+scripts/rollback-appload-control.sh --host remarkable-usb --dry-run
+scripts/rollback-appload-control.sh --host remarkable-usb
+```
+
+Both rollback helpers require physical USB, back up first, restart only through
+the reviewed helper when necessary, and verify the full runtime invariant.
 
 Ordinary removal keeps the credential, local page, reply, and conversation ID
 so reinstalling can resume the same conversation:

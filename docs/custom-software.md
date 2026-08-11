@@ -22,6 +22,11 @@ reMarkable OS image `3.27.3.0` on the `aarch64`/`rmppure` platform.
 | Stock UI profile | 11 pinned Vellum packages | Small stock-interface fixes and controls |
 | Guarded Xovi startup | repository build | Verified Xovi/AppLoad activation after reboot |
 
+Inkling `0.5.0`, with an optional native scene-graph ink surface in the
+repository's reviewed AppLoad adapter, is built and ready on the host but is
+not in the installed-stack table because it has not yet been deployed or
+physically accepted.
+
 Vellum recognizes the virtual device packages `rmppure`, `aarch64`, and
 `remarkable-os=3.27.3.0`. AppLoad's package constraint allows reMarkable OS
 `>=3.26` and `<3.28`; it should not be carried onto another OS release without

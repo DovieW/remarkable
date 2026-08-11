@@ -19,6 +19,8 @@ Rectangle {
 
     property var strokes: []
     property var currentStroke: null
+    property var nativeInkSurface: null
+    readonly property bool nativeInkEnabled: nativeInkSurface !== null
     property var pendingSegments: []
     property bool fullRedrawPending: true
     property string activeTool: "pen"
@@ -78,7 +80,7 @@ Rectangle {
     function redraw() {
         pendingSegments = []
         fullRedrawPending = true
-        inkCanvas.requestPaint()
+        if (!nativeInkEnabled) inkCanvas.requestPaint()
         fullRefresh("inkling canvas")
     }
     function queueInkSegment(tool, first, second) {
@@ -120,6 +122,30 @@ Rectangle {
         currentStroke = null
         noteChanged()
         armIdle()
+    }
+    function acceptNativeStroke(stroke) {
+        var rows = strokes.slice(0)
+        if (rows.length >= 256) {
+            statusError = true
+            statusText = "page is full; clear it to continue"
+            return
+        }
+        rows.push(stroke)
+        strokes = rows
+        noteChanged()
+        armIdle()
+    }
+    function createNativeInkSurface() {
+        try {
+            var component = 'import QtQuick 2.15\n' +
+                            'import net.asivery.Inkling 1.0\n' +
+                            'InkSurface { anchors.fill: parent; z: 2 }'
+            nativeInkSurface = Qt.createQmlObject(component, drawingSurface, "inklingNativeInk")
+            nativeInkSurface.strokes = strokes
+            nativeInkSurface.tool = activeTool
+        } catch (error) {
+            nativeInkSurface = null
+        }
     }
     function armIdle() {
         idleTimer.stop()
@@ -314,9 +340,17 @@ Rectangle {
         }
     }
 
+    onStrokesChanged: {
+        if (nativeInkSurface) nativeInkSurface.strokes = strokes
+    }
+    onActiveToolChanged: {
+        if (nativeInkSurface) nativeInkSurface.tool = activeTool
+    }
+    Component.onCompleted: createNativeInkSurface()
+
     DisplayMethodArea {
         anchors.fill: parent
-        displayMethod: currentStroke ? DisplayMethodArea.UFast : DisplayMethodArea.Content
+        displayMethod: (currentStroke || (nativeInkSurface && nativeInkSurface.drawing)) ? DisplayMethodArea.UFast : DisplayMethodArea.Content
     }
 
     Rectangle {
@@ -390,6 +424,7 @@ Rectangle {
         Canvas {
             id: inkCanvas
             anchors.fill: parent
+            visible: !root.nativeInkEnabled
             antialiasing: true
             function drawLine(context, tool, first, second) {
                 context.strokeStyle = tool === "eraser" ? root.paper : root.ink
@@ -430,6 +465,7 @@ Rectangle {
         MouseArea {
             id: penInput
             anchors.fill: parent
+            enabled: !root.nativeInkEnabled
             preventStealing: true
             hoverEnabled: true
             onPressed: function(mouse) {
@@ -444,6 +480,12 @@ Rectangle {
             }
             onReleased: root.finishStroke()
             onCanceled: root.finishStroke()
+        }
+        Connections {
+            target: root.nativeInkSurface
+            ignoreUnknownSignals: true
+            function onStrokeStarted() { idleTimer.stop() }
+            function onStrokeFinished(stroke) { root.acceptNativeStroke(stroke) }
         }
     }
 
@@ -578,6 +620,7 @@ Rectangle {
                         { label: "CONTEXT USED", value: statsLoading ? "refreshing..." : ((statsContextLimit > 0 ? (100 * statsContextTokens / statsContextLimit).toFixed(1) : "0.0") + "%   " + statsContextTokens + " / " + statsContextLimit + " tokens") },
                         { label: "CONTEXT WINDOW", value: statsContextLimit + " tokens (standard)" },
                         { label: "LAST ROUTING", value: statsLastServiceTier },
+                        { label: "INK RENDERER", value: nativeInkEnabled ? "native scene graph" : "QML Canvas fallback" },
                         { label: "COMPACTIONS", value: String(statsCompactions) },
                         { label: "TURNS", value: String(statsTurns) }
                     ]

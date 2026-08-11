@@ -7,6 +7,9 @@ qml="$ROOT/src/inkling/qml/Main.qml"
 backend="$ROOT/src/inkling/backend/inkling-backend.c"
 prompt="$ROOT/src/inkling/prompt.txt"
 manifest="$ROOT/src/inkling/packaging/manifest.json"
+native="$ROOT/src/inkling/native/InkSurface.cpp"
+native_header="$ROOT/src/inkling/native/InkSurface.h"
+adapter_patch="$ROOT/patches/appload/0005-register-inkling-native-surface.patch"
 
 die() { printf 'test-inkling.sh: %s\n' "$*" >&2; exit 1; }
 grep -Fq 'interval: 5000' "$qml" || die 'five-second inactivity timer is missing'
@@ -24,6 +27,18 @@ grep -Fq 'rows.length >= 256' "$qml" || die 'page state bound is missing'
 grep -Fq 'queueInkSegment' "$qml" || die 'incremental low-latency ink path is missing'
 grep -Fq 'DisplayMethodArea.UFast' "$qml" || die 'ultra-fast pen display mode is missing'
 grep -Fq 'mouse.source !== Qt.MouseEventNotSynthesized' "$qml" || die 'device-verified palm rejection is missing'
+grep -Fq 'Qt.createQmlObject(component, drawingSurface, "inklingNativeInk")' "$qml" || die 'optional native ink surface is missing'
+grep -Fq 'import net.asivery.Inkling 1.0' "$qml" || die 'native ink type import is missing'
+grep -Fq 'visible: !root.nativeInkEnabled' "$qml" || die 'Canvas fallback is not guarded'
+grep -Fq 'enabled: !root.nativeInkEnabled' "$qml" || die 'fallback input is not guarded'
+grep -Fq 'native scene graph' "$qml" || die 'native renderer status is missing'
+! grep -Eq '^import net\.asivery\.Inkling' "$qml" || die 'native ink must remain an optional dynamic import'
+grep -Fq 'event->source() != Qt::MouseEventNotSynthesized' "$native" || die 'native palm rejection is missing'
+grep -Fq 'setAcceptTouchEvents(false)' "$native" || die 'native touch rejection is missing'
+grep -Fq 'updatePaintNode' "$native" || die 'native scene-graph renderer is missing'
+grep -Fq 'strokeFinished(const QVariantMap &stroke)' "$native_header" || die 'native pen-up bridge is missing'
+grep -Fq 'qmlRegisterType<InkSurface>("net.asivery.Inkling"' "$adapter_patch" || die 'AppLoad native type registration is missing'
+grep -Fq 'src/inkling/native/InkSurface.cpp' "$ROOT/scripts/build-appload-control.sh" || die 'adapter build does not copy the reviewed native source'
 ! grep -Fq 'Inkling input probe' "$qml" || die 'temporary input diagnostics must not ship'
 grep -Fq 'onCanceled: root.finishStroke()' "$qml" || die 'canceled strokes must still arm submission'
 grep -Fq 'Timer { id: persistTimer; interval: 80' "$qml" || die 'nonblocking canvas persistence is missing'
@@ -68,6 +83,6 @@ grep -Fq '<SILENCE>' "$prompt" || die 'model-selected silence is missing from th
 grep -Fq 'Keep tools hidden' "$prompt" || die 'tool secrecy instruction is missing'
 grep -Fq 'delete_stored_conversations' "$backend" || die 'verified conversation purge path is missing'
 grep -Fq 'render_canvas_png' "$backend" || die 'backend-side canvas rendering is missing'
-node -e 'const m=require(process.argv[1]);if(m.id!=="inkling"||m.entry!=="/qml/Main.qml"||m.loadsBackend!==true)process.exit(1)' "$manifest" \
+node -e 'const m=require(process.argv[1]);if(m.id!=="inkling"||m.entry!=="/qml/Main.qml"||m.loadsBackend!==true||m.version!=="0.5.0")process.exit(1)' "$manifest" \
   || die 'AppLoad manifest contract is invalid'
 printf 'Inkling source checks passed.\n'

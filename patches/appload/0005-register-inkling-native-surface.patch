@@ -1,0 +1,60 @@
+diff --git a/appload.pro b/appload.pro
+--- a/appload.pro
++++ b/appload.pro
+@@ -6,3 +6,3 @@
+ SOURCES +=  src/main.cpp src/management.cpp src/AppLoad.cpp src/AppLoadCoordinator.cpp src/library.cpp src/libraryexternals.cpp \
+             src/qtfb/fbmanagement.cpp src/qtfb/FBController.cpp \
+-            src/keyboard/layout.cpp
++            src/keyboard/layout.cpp src/InkSurface.cpp
+@@ -10,3 +10,3 @@
+ HEADERS +=  src/AppLoad.h src/AppLoadCoordinator.h src/library.h src/AppLibrary.h \
+             src/qtfb/FBController.h src/qtfb/fbmanagement.h \
+-            src/keyboard/layout.h src/Launcher.h src/EmuOnly.h
++            src/keyboard/layout.h src/Launcher.h src/EmuOnly.h src/InkSurface.h
+diff --git a/src/main.cpp b/src/main.cpp
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -5,6 +5,7 @@
+ #include "EmuOnly.h"
+ #include "Launcher.h"
+ #include "AppLibrary.h"
++#include "InkSurface.h"
+ #include "AppLoad.h"
+ #include "management.h"
+ #include "library.h"
+@@ -61,6 +62,7 @@ int main(int argc, char *argv[])
+     qmlRegisterType<AppLoad>("net.asivery.AppLoad", 1, 0, "AppLoad");
+     qmlRegisterType<AppLoadCoordinator>("net.asivery.AppLoad", 1, 0, "AppLoadCoordinator");
+     qmlRegisterType<AppLoadLibrary>("net.asivery.AppLoad", 1, 0, "AppLoadLibrary");
++    qmlRegisterType<InkSurface>("net.asivery.Inkling", 1, 0, "InkSurface");
+     qmlRegisterType<AppLoadApplication>("net.asivery.AppLoad", 1, 0, "AppLoadApplication");
+     qmlRegisterType<FBController>("net.asivery.Framebuffer", 1, 0, "FBController");
+     qmlRegisterSingletonType<AppLoadLauncher>("net.asivery.AppLoad", 1, 0, "AppLoadLauncher", &AppLoadLauncher::qmlSingleton);
+diff --git a/xovi/template/appload.pro b/xovi/template/appload.pro
+--- a/xovi/template/appload.pro
++++ b/xovi/template/appload.pro
+@@ -7,3 +7,3 @@
+-SOURCES += src/main.cpp xovi.cpp src/management.cpp src/AppLoad.cpp src/AppLoadCoordinator.cpp src/library.cpp src/libraryexternals.cpp src/qtfb/fbmanagement.cpp src/qtfb/FBController.cpp src/keyboard/layout.cpp
++SOURCES += src/main.cpp xovi.cpp src/management.cpp src/AppLoad.cpp src/AppLoadCoordinator.cpp src/library.cpp src/libraryexternals.cpp src/qtfb/fbmanagement.cpp src/qtfb/FBController.cpp src/keyboard/layout.cpp src/InkSurface.cpp
+ HEADERS += src/AppLoad.h src/AppLoadCoordinator.h src/library.h src/AppLibrary.h \
+-            src/qtfb/FBController.h src/qtfb/fbmanagement.h src/keyboard/layout.h src/Launcher.h
++            src/qtfb/FBController.h src/qtfb/fbmanagement.h src/keyboard/layout.h src/Launcher.h src/InkSurface.h
+diff --git a/xovi/template/src/main.cpp b/xovi/template/src/main.cpp
+--- a/xovi/template/src/main.cpp
++++ b/xovi/template/src/main.cpp
+@@ -7,6 +7,7 @@
+ #include "Launcher.h"
+ #include "AppLibrary.h"
+ #include "AppLoad.h"
++#include "InkSurface.h"
+ #include "management.h"
+ #include "library.h"
+ #include "xovi.h"
+@@ -23,6 +24,7 @@ extern "C" {
+         qmlRegisterType<AppLoadCoordinator>("net.asivery.AppLoad", 1, 0, "AppLoadCoordinator");
+         qmlRegisterType<AppLoadLibrary>("net.asivery.AppLoad", 1, 0, "AppLoadLibrary");
+         qmlRegisterType<AppLoadApplication>("net.asivery.AppLoad", 1, 0, "AppLoadApplication");
++        qmlRegisterType<InkSurface>("net.asivery.Inkling", 1, 0, "InkSurface");
+         qmlRegisterType<FBController>("net.asivery.Framebuffer", 1, 0, "FBController");
+         qmlRegisterSingletonType<AppLoadLauncher>("net.asivery.AppLoad", 1, 0, "AppLoadLauncher", &AppLoadLauncher::qmlSingleton);
+         qt_resource_rebuilder$qmldiff_add_external_diff(r$apploadDiff, "AppLoad hooks in main UI");
