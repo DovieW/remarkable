@@ -29,5 +29,7 @@ grep -Fq 'terminalMode:false' "$qml" || die 'Chat keyboard is not in text-entry 
 grep -Fq 'signal submitRequested' "$keyboard" || die 'shared keyboard has no explicit Send action'
 grep -Fq 'signal macroRequested' "$keyboard" || die 'shared keyboard no longer supports PaperTerm macros'
 grep -Fq 'alias="qml/OnScreenKeyboard.qml"' "$ROOT/src/chat/application.qrc" || die 'shared keyboard is absent from the Chat resource bundle'
+grep -Fq -- '--format-version 1' "$ROOT/scripts/build-chat.sh" || die 'Chat resources include clone-specific timestamps'
+grep -Fq 'packaging/icon.png' "$ROOT/scripts/build-chat.sh" || die 'Chat icon rendering still depends on the host librsvg version'
 
 printf 'Chat build, navigation, feedback, and shared-keyboard tests passed.\n'
