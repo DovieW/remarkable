@@ -7,7 +7,7 @@ plain-text answer. There is no Send button and no transcript browser.
 
 ## Current status
 
-Inkling `0.3.0` is installed on the tested Paper Pure running OS `3.27.3.0`.
+Inkling `0.3.1` is installed on the tested Paper Pure running OS `3.27.3.0`.
 Its aarch64 bundle, credential boundary, launch, drawing, five-second auto-send,
 live GPT-5.6 Luna response, visible reply, exit, and post-exit runtime invariant
 were accepted over physical USB on August 11, 2026.
@@ -25,8 +25,15 @@ compaction, conversation-only clearing, an exact deployed-prompt viewer, and
 an incremental ink renderer that avoids copying and repainting the whole page
 for every stylus sample. The prompt now explicitly treats ordinary handwritten
 text as the user's normal language. The diagnostic conversation and local test
-page were deleted afterward,
-leaving the installed app fresh.
+page from the initial acceptance were deleted afterward. Later upgrades
+preserve the owner's existing canvas, reply, and durable conversation.
+
+Version `0.3.1` fixes a status crash found during physical testing. AppLoad
+transports headers and bodies as separate packet records, and a zero-length
+control body can be mistaken for a closed socket. All conversation controls now
+send explicit nonempty payloads. The network worker also disables libcurl
+signals and the AppLoad receive loop retries interrupted reads. A physical
+STATUS-button test confirmed that the modal opens while Inkling remains loaded.
 
 ## Interaction design
 

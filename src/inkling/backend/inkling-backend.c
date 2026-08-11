@@ -264,6 +264,7 @@ static int api_request(const char *path, const char *method, const char *body,
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, response);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 90L);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
     curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "https");
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
@@ -1189,6 +1190,14 @@ static int connect_appload(const char *path) {
     return descriptor;
 }
 
+static ssize_t receive_packet(void *contents, size_t length) {
+    ssize_t received;
+    do {
+        received = recv(socket_fd, contents, length, 0);
+    } while (received < 0 && errno == EINTR && !stopping);
+    return received;
+}
+
 static int self_test(const char *prompt_path) {
     FILE *prompt = fopen(prompt_path, "r");
     char contents[MAX_PROMPT + 1U];
@@ -1271,10 +1280,10 @@ int main(int argc, char **argv) {
         (socket_fd = connect_appload(argv[1])) < 0) return 1;
     send_initial_state();
     if (!access(PENDING_CONVERSATION_PATH, F_OK)) (void)start_worker(0, WORK_FINISH_RESET);
-    while (!stopping && recv(socket_fd, &message, sizeof(message), 0) == (ssize_t)sizeof(message) && message.length <= MAX_MESSAGE) {
+    while (!stopping && receive_packet(&message, sizeof(message)) == (ssize_t)sizeof(message) && message.length <= MAX_MESSAGE) {
         free(body);
         body = calloc((size_t)message.length + 1U, 1);
-        if (!body || (message.length && recv(socket_fd, body, message.length, 0) != (ssize_t)message.length)) break;
+        if (!body || (message.length && receive_packet(body, message.length) != (ssize_t)message.length)) break;
         if (message.type == MSG_SYSTEM_TERMINATE) break;
         if (message.type == MSG_SYSTEM_NEW_COORDINATOR) send_initial_state();
         else if (message.type == MSG_PERSIST) {

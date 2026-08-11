@@ -164,7 +164,7 @@ Rectangle {
         statusModalVisible = true
         statsLoading = true
         conversationBusy = true
-        endpoint.sendMessage(3, "")
+        endpoint.sendMessage(3, "status")
         fullRefresh("inkling status opened")
     }
     function clearConversationFinished(message) {
@@ -531,14 +531,14 @@ Rectangle {
                                 } else if (modelData === "COMPACT") {
                                     conversationBusy = true
                                     statusText = "compacting"
-                                    endpoint.sendMessage(4, "")
+                                    endpoint.sendMessage(4, "compact")
                                 } else if (modelData === "CLEAR CHAT") {
                                     conversationBusy = true
                                     statusText = "clearing conversation"
-                                    endpoint.sendMessage(5, "")
+                                    endpoint.sendMessage(5, "clear")
                                 } else {
                                     conversationBusy = true
-                                    endpoint.sendMessage(6, "")
+                                    endpoint.sendMessage(6, "prompt")
                                 }
                             }
                         }
