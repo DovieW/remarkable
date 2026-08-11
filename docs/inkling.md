@@ -7,7 +7,7 @@ plain-text answer. There is no Send button and no transcript browser.
 
 ## Current status
 
-Inkling `0.3.1` is installed on the tested Paper Pure running OS `3.27.3.0`.
+Inkling `0.4.3` is installed on the tested Paper Pure running OS `3.27.3.0`.
 Its aarch64 bundle, credential boundary, launch, drawing, five-second auto-send,
 live GPT-5.6 Luna response, visible reply, exit, and post-exit runtime invariant
 were accepted over physical USB on August 11, 2026.
@@ -35,15 +35,28 @@ send explicit nonempty payloads. The network worker also disables libcurl
 signals and the AppLoad receive loop retries interrupted reads. A physical
 STATUS-button test confirmed that the modal opens while Inkling remains loaded.
 
-Version `0.4.0` is built locally but has not been deployed because physical USB
-is disconnected. It pares the prompt down around interesting, non-generic
+Version `0.4.3` pares the prompt down around interesting, non-generic
 replies; adds persistent selectors for GPT-5.6 Luna, Terra, and Sol plus normal
 or Fast/Priority routing; moves canvas persistence off the pen-up path; uses
-the ultra-fast display method while a stroke is active; and accepts only a Qt
-stylus device on the canvas so touch and palms cannot create strokes. A
+the ultra-fast display method while a stroke is active; and accepts only the
+native pen mouse-event source so finger touches and palms cannot create strokes. A
 canceled stylus grab now completes its partial stroke and arms the five-second
-timer instead of silently losing the submission. These input and display
-changes still require physical acceptance on the tablet.
+timer instead of silently losing the submission. A temporary physical probe
+confirmed that this firmware reports pen contacts as native source `0` and
+touch contacts as system-synthesized source `2`; the probe was removed before
+the final build. Earlier `0.4.0` and `0.4.1` pointer-handler candidates did not
+receive this firmware's forwarded pen events and were replaced during the same
+physical acceptance session.
+
+The final physical test confirmed working pen input, automatic submission, and
+an improvement over the earlier Canvas behavior. Palm contacts used the
+filtered synthesized source during the probe. Ink latency nevertheless remains
+visibly behind the stock notebook. `UFast` improves the e-ink update mode but
+does not remove QML `Canvas`, JavaScript point handling, scene-graph scheduling,
+or texture updates. Approaching stock latency will require a native renderer;
+the safest next experiment is a small C++ `QQuickItem` scene-graph ink surface.
+A direct QTFB/framebuffer frontend is a larger fallback if that remains too
+slow. Exact parity with the stock proprietary ink pipeline is not assumed.
 
 ## Interaction design
 

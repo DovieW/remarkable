@@ -427,16 +427,23 @@ Rectangle {
                 }
             }
         }
-        PointHandler {
+        MouseArea {
             id: penInput
-            acceptedDevices: PointerDevice.Stylus
-            onActiveChanged: {
-                if (active) root.beginStroke(point.position.x, point.position.y)
-                else root.finishStroke()
+            anchors.fill: parent
+            preventStealing: true
+            hoverEnabled: true
+            onPressed: function(mouse) {
+                if (mouse.source !== Qt.MouseEventNotSynthesized) {
+                    mouse.accepted = false
+                    return
+                }
+                root.beginStroke(mouse.x, mouse.y)
             }
-            onPointChanged: {
-                if (active) root.extendStroke(point.position.x, point.position.y)
+            onPositionChanged: function(mouse) {
+                if (pressed) root.extendStroke(mouse.x, mouse.y)
             }
+            onReleased: root.finishStroke()
+            onCanceled: root.finishStroke()
         }
     }
 
