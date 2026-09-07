@@ -1,18 +1,18 @@
 import { decryptSecret, encryptSecret, providerSchema, type ProviderInput } from "@paperboard/core";
 import type { Store } from "./store.js";
-import { fetchImage, normalizeImage, validateUpstreamUrl } from "./images.js";
+import { fetchImage, normalizeImage, validateUpstreamUrl, pinnedFetch } from "./images.js";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 
 type DisplayResponse = { image_url?: unknown; status?: unknown; refresh_rate?: unknown };
 type ProviderDependencies = {
   validateUpstreamUrl: typeof validateUpstreamUrl;
-  fetch: typeof fetch;
+  fetch: typeof pinnedFetch;
   fetchImage: typeof fetchImage;
   normalizeImage: typeof normalizeImage;
 };
 
-const defaultDependencies: ProviderDependencies = { validateUpstreamUrl, fetch, fetchImage, normalizeImage };
+const defaultDependencies: ProviderDependencies = { validateUpstreamUrl, fetch: pinnedFetch, fetchImage, normalizeImage };
 
 export class ProviderManager {
   private timer?: NodeJS.Timeout;
@@ -73,7 +73,7 @@ export class ProviderManager {
           ID: provider.device_id,
           ...(provider.access_token ? { "access-token": provider.access_token } : {}),
         },
-      });
+      }, provider.kind === "terminus" && provider.allow_private_http);
     } finally { clearTimeout(timeout); }
     if (!response.ok) throw new Error(`display API returned HTTP ${response.status}`);
     const payload = await response.json() as DisplayResponse;

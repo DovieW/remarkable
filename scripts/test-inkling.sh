@@ -16,10 +16,10 @@ grep -Fq 'interval: root.idleDelaySeconds * 1000' "$qml" || die 'configurable in
 grep -Fq 'model: [1, 2, 3, 4, 5]' "$qml" || die 'send-delay selector is incomplete'
 grep -Fq 'send_delay_seconds: idleDelaySeconds' "$qml" || die 'send-delay persistence is missing'
 grep -Fq 'savedDelay >= 1 && savedDelay <= 5 ? savedDelay : 5' "$qml" || die 'send-delay restore bounds are missing'
-grep -Fq 'model: ["PEN", "ERASER", "CLEAR", "SIDEBAR", "STATUS"]' "$qml" || die 'required top toolbar controls are missing'
+for control in UNDO "SEND NOW" "AUTO OFF"; do grep -Fq "$control" "$qml" || die "missing Inkling control: $control"; done
 ! grep -Fq 'clearArmed' "$qml" || die 'Clear must not require confirmation'
 grep -Fq 'anchors.right: parent.right; anchors.rightMargin: 16 * unit' "$qml" || die 'EXIT must remain at the top-right edge'
-! grep -Fq '"SEND"' "$qml" || die 'Inkling must not expose a Send button'
+grep -Fq 'property bool autoSendPaused: false' "$qml" || die 'auto-send default changed'
 grep -Fq 'replyOnRight = !replyOnRight' "$qml" || die 'reply-panel placement toggle is missing'
 grep -Fq 'fullRefresh("inkling drawing cadence")' "$qml" || die 'periodic e-ink cleanup refresh is missing'
 grep -Fq 'fullRefresh("inkling submission")' "$qml" || die 'submission e-ink cleanup refresh is missing'
@@ -91,6 +91,6 @@ grep -Fq '<SILENCE>' "$prompt" || die 'model-selected silence is missing from th
 grep -Fq 'Keep tools hidden' "$prompt" || die 'tool secrecy instruction is missing'
 grep -Fq 'delete_stored_conversations' "$backend" || die 'verified conversation purge path is missing'
 grep -Fq 'render_canvas_png' "$backend" || die 'backend-side canvas rendering is missing'
-node -e 'const m=require(process.argv[1]);if(m.id!=="inkling"||m.entry!=="/qml/Main.qml"||m.loadsBackend!==true||m.version!=="0.5.3")process.exit(1)' "$manifest" \
+node -e 'const m=require(process.argv[1]);if(m.id!=="inkling"||m.entry!=="/qml/Main.qml"||m.loadsBackend!==true||m.version!=="0.6.0")process.exit(1)' "$manifest" \
   || die 'AppLoad manifest contract is invalid'
 printf 'Inkling source checks passed.\n'

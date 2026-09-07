@@ -50,12 +50,44 @@ stock notebook UI, Paperboard (including Screen), or PaperTerm.
 - Chat and PaperTerm share the same native on-screen keyboard component. Chat
   uses its docked text layout while PaperTerm adds terminal navigation,
   modifiers, and macros.
+- Conversations follow the latest message through keyboard resizing and reply
+  updates until you scroll up. Updates preserve the visible message while you
+  read older history. LATEST appears at the conversation's bottom right, above
+  the editor and keyboard; tapping it or sending resumes following the bottom.
 
 The first release supports typed messages and rendered Markdown text. Image
 attachments and tablet-originated image uploads are deliberately deferred; the
 client does not silently import an attachment while claiming it was displayed.
 
 ## Components
+
+OpenClaw 2026.9.2 compatibility: agent discovery prefers agents.entries (with
+legacy agents.list support), session enumeration is read-only, and history uses
+the official identity-based readVisibleSessionTranscriptMessageEntries API.
+This follows the active visible branch in SQLite; a legacy sessionFile field
+must not be interpreted as a path to current transcript data. Delivery metadata
+uses delivery.context/channel with legacy fallback. Internal/test sessions
+remain excluded by the managed inventory policy.
+
+See [OpenClaw runtime documentation](https://docs.openclaw.ai/plugins/sdk-runtime)
+for the supported session and transcript APIs. A transcript-read failure aborts
+inventory reconciliation instead of deleting cached history. Each transcript
+replacement is sent atomically in its own bounded request; full inventory
+reconciliation and local version watermarks follow successful acknowledgements.
+The display cache keeps at most 500 messages and 8 MiB per imported session;
+oversized individual messages are explicitly marked as truncated. OpenClaw's
+canonical transcripts are never truncated by this bridge.
+
+For a read-only live preflight, copy scripts/probe-openclaw-paperchat.mjs and
+the candidate bundle to the VM, then run the probe as the OpenClaw service user
+with its HOME set correctly. It imports but never registers the candidate,
+never claims actions, and prints counts rather than transcript contents. The
+probe exits nonzero on empty/malformed inventory or active sessions. Before
+deployment, verify the artifact checksum, preserve the previous bundle and
+bridge state in a private backup directory, check pending relay actions, and
+restart the existing gateway. Verify bridge heartbeat, visible-session/message
+counts, and the physical Chat UI. Restore the previous bundle and restart if
+activation fails; never reset session storage or replay prompts as a repair.
 
 ```text
 Chat AppLoad app -> private Paperboard relay -> paperchat OpenClaw plugin

@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { request as httpsRequest } from "node:https";
+import { request as httpRequest } from "node:http";
 import sharp from "sharp";
 
 export const MAX_INPUT_BYTES = 12 * 1024 * 1024;
@@ -20,13 +22,23 @@ function privateIpv4(address: string): boolean {
 }
 
 function privateIpv6(address: string): boolean {
-  const normalized = address.toLowerCase();
-  const mappedIpv4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(normalized)?.[1];
-  if (mappedIpv4) return privateIpv4(mappedIpv4);
-  const firstGroup = Number.parseInt(normalized.split(":", 1)[0] || "0", 16);
-  return normalized === "::" || normalized === "::1" ||
-    (firstGroup >= 0xfe80 && firstGroup <= 0xfebf) ||
-    (firstGroup >= 0xfc00 && firstGroup <= 0xfdff) || firstGroup >= 0xff00;
+  let normalized = address.toLowerCase();
+  const dotted = /(\d+\.\d+\.\d+\.\d+)$/.exec(normalized)?.[1];
+  if (dotted) {
+    const o = dotted.split(".").map(Number);
+    normalized = normalized.slice(0, -dotted.length) + ((o[0]! << 8) | o[1]!).toString(16) + ":" + ((o[2]! << 8) | o[3]!).toString(16);
+  }
+  const halves = normalized.split("::");
+  const left = halves[0] ? halves[0].split(":") : [];
+  const right = halves[1] ? halves[1].split(":") : [];
+  const groups = [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right].map((g) => Number.parseInt(g, 16));
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+    return privateIpv4([groups[6]! >> 8, groups[6]! & 255, groups[7]! >> 8, groups[7]! & 255].join("."));
+  }
+  // Fail closed outside global unicast, including mapped/transition/documentation space.
+  const first = groups[0]!, second = groups[1]!;
+  return first < 0x2000 || first > 0x3fff || first === 0x2002 ||
+    (first === 0x2001 && (second < 0x200 || second === 0xdb8));
 }
 
 export function isPrivateAddress(address: string): boolean {
@@ -90,18 +102,52 @@ export async function normalizeImage(input: Buffer): Promise<{ png: Buffer; sha2
   return { png, sha256: createHash("sha256").update(png).digest("hex") };
 }
 
-export async function fetchImage(url: string, token?: string, allowPrivateHttp = false): Promise<Buffer> {
-  const validated = await validateUpstreamUrl(url, allowPrivateHttp);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15_000);
-  try {
-    const response = await fetch(validated, {
-      redirect: "error",
-      signal: controller.signal,
-      headers: { accept: "image/png,image/jpeg,image/bmp", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+/** Resolve once, validate every answer, and connect only to that pinned address.
+ * TLS certificate/SNI and Host remain bound to the original URL. No redirects.
+ * Buffering is bounded and the deadline includes both headers and body.
+ */
+export async function pinnedFetch(raw: string, options: RequestInit = {}, allowPrivateHttp = false, resolve = lookup): Promise<Response> {
+  const url = new URL(raw);
+  if (url.username || url.password) throw new Error("upstream URL must not contain user info");
+  if (url.protocol !== "https:" && !(allowPrivateHttp && url.protocol === "http:")) throw new Error("upstream URL must use HTTPS");
+  const hostname = url.hostname.replace(/^\[|\]$/g, "");
+  const records = isIP(hostname) ? [{ address: hostname, family: isIP(hostname) }] : await resolve(hostname, { all: true, verbatim: true });
+  if (!records.length || (!allowPrivateHttp && records.some((r) => isPrivateAddress(r.address)))) throw new Error("upstream URL resolves to a private, loopback, or link-local address");
+  const selected = records[0]!;
+  if (options.method && options.method !== "GET") throw new Error("upstream fetch is read-only");
+  return new Promise<Response>((resolveResponse, reject) => {
+    const headers = Object.fromEntries(new Headers(options.headers).entries());
+    const pending = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
+      method: "GET", headers, signal: options.signal ?? undefined,
+      ...(url.protocol === "https:" && !isIP(hostname) ? { servername: hostname } : {}),
+      lookup: (_hostname, lookupOptions, callback) => {
+        if (lookupOptions.all) callback(null, [{ address: selected.address, family: selected.family }]);
+        else callback(null, selected.address, selected.family);
+      },
+    }, (response) => {
+      const status = response.statusCode ?? 0;
+      if (status < 200 || status >= 300) { response.resume(); pending.destroy(new Error("upstream returned HTTP " + status)); return; }
+      if (Number(response.headers["content-length"] ?? 0) > MAX_INPUT_BYTES) { pending.destroy(new Error("upstream response exceeds 12 MiB")); return; }
+      let size = 0; const chunks: Buffer[] = [];
+      response.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > MAX_INPUT_BYTES) { pending.destroy(new Error("upstream response exceeds 12 MiB")); return; }
+        chunks.push(Buffer.from(chunk));
+      });
+      response.on("error", reject);
+      response.on("end", () => {
+        const resultHeaders = new Headers();
+        for (const [name, value] of Object.entries(response.headers)) if (value !== undefined) resultHeaders.set(name, Array.isArray(value) ? value.join(", ") : value);
+        resolveResponse(new Response(new Uint8Array(Buffer.concat(chunks)), { status, headers: resultHeaders }));
+      });
     });
-    return await readLimited(response);
-  } finally {
-    clearTimeout(timeout);
-  }
+    const deadline = setTimeout(() => pending.destroy(new Error("upstream request timed out")), 15_000);
+    pending.on("close", () => clearTimeout(deadline));
+    pending.on("error", reject); pending.end();
+  });
+}
+export async function fetchImage(url: string, token?: string, allowPrivateHttp = false): Promise<Buffer> {
+  return readLimited(await pinnedFetch(url, {
+    headers: { accept: "image/png,image/jpeg,image/bmp", ...(token ? { authorization: "Bearer " + token } : {}) },
+  }, allowPrivateHttp));
 }

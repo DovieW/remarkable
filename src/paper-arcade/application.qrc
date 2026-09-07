@@ -1,0 +1,17 @@
+<RCC><qresource prefix="/">
+<file>qml/Main.qml</file><file>qml/ArcadeButton.qml</file>
+<file>qml/ArcadeHome.qml</file><file>qml/ArcadeCover.qml</file>
+<file>qml/FavoriteStar.qml</file>
+<file>qml/ElementIcon.qml</file><file>qml/SceneArt.qml</file><file>qml/ArcadeSheet.qml</file>
+<file>qml/ConquestView.qml</file><file>qml/ConquestPlanet.qml</file><file>qml/ConquestHelp.qml</file><file>qml/ConquestSetup.qml</file>
+<file>qml/AlchemyView.qml</file><file>qml/OutwitView.qml</file>
+<file>qml/GameFrame.qml</file><file>qml/GameCard.qml</file><file>qml/BoardGlyph.qml</file>
+<file>qml/HollowkeepView.qml</file><file>qml/IronboundView.qml</file><file>qml/HearthlandsView.qml</file>
+<file>qml/HexTile.qml</file><file>qml/HexRules.js</file>
+<file>qml/ClassicFrame.qml</file><file>qml/CardSuit.qml</file><file>qml/PlayingCard.qml</file><file>qml/SolitaireView.qml</file>
+<file>qml/SolitaireGesture.qml</file>
+<file>qml/MahjongTile.qml</file><file>qml/MahjongView.qml</file><file>qml/DieFace.qml</file><file>qml/YahtzeeView.qml</file>
+<file>qml/assets/MahjongCJK.otf</file><file>LICENSE.noto-cjk</file>
+<file alias="qml/OnScreenKeyboard.qml">../shared/qml/OnScreenKeyboard.qml</file>
+<file alias="qml/TextComposer.qml">../shared/qml/TextComposer.qml</file>
+</qresource></RCC>

@@ -44,6 +44,7 @@ if ! $skip_build; then
   "$ROOT/scripts/test-paperterm.sh"
   "$ROOT/scripts/build-chat.sh" --clean
   "$ROOT/scripts/build-inkling.sh" --clean
+  "$ROOT/scripts/build-arcade.sh" --clean
 fi
 
 paperboard_bundle="$ROOT/build/paperboard-tatsu"
@@ -94,23 +95,35 @@ install -m 0644 "$inkling_bundle/resources.rcc" "$staging_directory/inkling/reso
 install -m 0644 "$inkling_bundle/icon.png" "$staging_directory/inkling/icon.png"
 install -m 0644 "$inkling_bundle/prompt.txt" "$staging_directory/inkling/prompt.txt"
 install -m 0755 "$inkling_bundle/backend/entry" "$staging_directory/inkling/backend/entry"
+mkdir -p "$staging_directory/paper-arcade/backend"
+for file in manifest.json resources.rcc icon.png LICENSE NOTICE.md LICENSE.noto-cjk; do
+  install -m 0644 "$ROOT/build/paper-arcade-tatsu/$file" "$staging_directory/paper-arcade/$file"
+done
+install -m 0755 "$ROOT/build/paper-arcade-tatsu/backend/entry" "$staging_directory/paper-arcade/backend/entry"
 
 mkdir -p "$release_directory"
 paperboard_archive="$release_directory/paperboard-$version-tatsu.tar.gz"
 paperterm_archive="$release_directory/paperterm-$version-tatsu.tar.gz"
 chat_archive="$release_directory/chat-$version-tatsu.tar.gz"
 inkling_archive="$release_directory/inkling-$version-tatsu.tar.gz"
-for app in paperboard paperterm chat inkling; do
+for app in paperboard paperterm chat inkling paper-arcade; do
   archive="$release_directory/$app-$version-tatsu.tar.gz"
   tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
     -C "$staging_directory/$app" -cf - . | gzip -n -9 >"$archive"
   tar -tzf "$archive" >/dev/null || die "archive verification failed: $archive"
 done
 
+# GPL corresponding source, including shared UI and the build recipe. Explicit
+# allowlist excludes owner configuration, state, credentials, and build outputs.
+tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+  -C "$ROOT" -cf - src/paper-arcade src/shared/qml scripts/build-arcade.sh \
+  scripts/setup-paperboard-sdk.sh docs/paper-arcade.md | gzip -n -9 \
+  > "$release_directory/paper-arcade-$version-source.tar.gz"
+
 (
   cd "$release_directory"
   sha256sum "${paperboard_archive##*/}" "${paperterm_archive##*/}" "${chat_archive##*/}" \
-    "${inkling_archive##*/}" >SHA256SUMS
+    "${inkling_archive##*/}" "paper-arcade-$version-tatsu.tar.gz" "paper-arcade-$version-source.tar.gz" >SHA256SUMS
   sha256sum -c SHA256SUMS >/dev/null
 )
 
@@ -118,7 +131,7 @@ commit="$(git -C "$ROOT" rev-parse HEAD)"
 dirty=false
 [[ -z "$(git -C "$ROOT" status --porcelain)" ]] || dirty=true
 node - "$release_directory" "$version" "$commit" "$dirty" "${paperboard_archive##*/}" "${paperterm_archive##*/}" \
-  "${chat_archive##*/}" "${inkling_archive##*/}" <<'NODE'
+  "${chat_archive##*/}" "${inkling_archive##*/}" "paper-arcade-$version-tatsu.tar.gz" "paper-arcade-$version-source.tar.gz" <<'NODE'
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");

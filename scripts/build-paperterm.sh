@@ -46,12 +46,14 @@ mapfile -t environment_files < <(find "$sdk_root" -maxdepth 1 -type f -name 'env
 command -v git >/dev/null || die "git is required"
 command -v curl >/dev/null || die "curl is required"
 command -v perl >/dev/null || die "perl is required to generate libvterm encoding tables"
-rsvg_binary="$(command -v rsvg-convert)" || die "rsvg-convert is required to render the AppLoad icon"
+[[ -s "$REPOSITORY_ROOT/src/paperterm/packaging/icon.png" ]] || die "canonical icon is missing"
 command -v sha256sum >/dev/null || die "sha256sum is required"
 command -v tar >/dev/null || die "tar is required"
 export LANG=C.utf8
 export LC_ALL=C.utf8
 
+build_directory="$(realpath -m "$build_directory")"
+[[ "$build_directory" == "$REPOSITORY_ROOT/build/"* ]] || die "build directory must be beneath repository build/"
 if $clean; then rm -rf "$build_directory"; fi
 if [[ ! -d "$dependency_directory/.git" ]]; then
   mkdir -p "$(dirname "$dependency_directory")"
@@ -99,13 +101,11 @@ mkdir -p "$build_directory/fonts"
 mkdir -p "$build_directory/objects"
 (
   cd "$REPOSITORY_ROOT/src/paperterm"
-  "$rcc_binary" --binary -o "$build_directory/resources.rcc" application.qrc \
+  "$rcc_binary" --binary --format-version 1 -o "$build_directory/resources.rcc" application.qrc \
     2> >(filter_qt_locale_warning)
 )
 cp "$REPOSITORY_ROOT/src/paperterm/packaging/manifest.json" "$build_directory/manifest.json"
-"$rsvg_binary" --width 100 --height 100 \
-  --output "$build_directory/icon.png" \
-  "$REPOSITORY_ROOT/src/paperterm/packaging/icon.svg"
+install -m 0644 "$REPOSITORY_ROOT/src/paperterm/packaging/icon.png" "$build_directory/icon.png"
 cp "$dependency_directory/LICENSE" "$build_directory/LICENSE.libvterm"
 install -m 0644 "$font_extract_directory/$NERD_FONT_FILE" "$build_directory/fonts/$NERD_FONT_FILE"
 install -m 0644 "$font_extract_directory/LICENSE_OFL.txt" "$build_directory/LICENSE.nerd-fonts.txt"

@@ -29,9 +29,11 @@ scripts/test-paperterm.sh
 scripts/test-chat.sh
 scripts/build-inkling.sh --clean
 scripts/test-inkling.sh
+scripts/build-arcade.sh --clean
+scripts/test-arcade.sh
 scripts/package-tablet-apps.sh --version release-check --skip-build
 first_package_hashes="$(sha256sum build/releases/release-check/*.tar.gz)"
-scripts/package-tablet-apps.sh --version release-check --skip-build >/dev/null
+scripts/package-tablet-apps.sh --version release-check >/dev/null
 second_package_hashes="$(sha256sum build/releases/release-check/*.tar.gz)"
 [[ "$first_package_hashes" == "$second_package_hashes" ]] || {
   echo 'release-check.sh: tablet app archives are not reproducible' >&2

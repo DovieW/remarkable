@@ -7,6 +7,7 @@ REPOSITORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly REPOSITORY_ROOT
 
 host="${REMARKABLE_HOST:-remarkable-usb}"
+ssh_options=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o ConnectTimeout=5)
 
 usage() {
   cat <<'EOF'
@@ -40,7 +41,7 @@ case "$command_name" in
     mkdir -p "$(dirname "$output")"
     local_file="$output.partial.$$"
     trap 'rm -f "$local_file"' EXIT INT TERM
-    ssh -o BatchMode=yes "$host" sh -s -- "$remote_file" >"$local_file" <<'REMOTE'
+    ssh "${ssh_options[@]}" "$host" sh -s -- "$remote_file" >"$local_file" <<'REMOTE'
 set -eu
 output=$1
 mkdir -p "$(dirname "$output")"
@@ -62,20 +63,20 @@ REMOTE
     ;;
   tap)
     (($# == 2)) || die "tap requires X and Y coordinates"
-    ssh -o BatchMode=yes "$host" "! ps | grep -F 'backend/entry /tmp/paperterm.sock' | grep -v grep >/dev/null" \
+    ssh "${ssh_options[@]}" "$host" "! ps | grep -F 'backend/entry /tmp/paperterm.sock' | grep -v grep >/dev/null" \
       || die "remote input is disabled while PaperTerm is open"
-    ssh -o BatchMode=yes "$host" /home/root/.local/bin/paperctl-tap "$1" "$2"
+    ssh "${ssh_options[@]}" "$host" /home/root/.local/bin/paperctl-tap "$1" "$2"
     ;;
   swipe)
     (($# == 4 || $# == 5)) || die "swipe requires X1 Y1 X2 Y2 [DURATION_MS]"
     duration="${5:-600}"
-    ssh -o BatchMode=yes "$host" "! ps | grep -F 'backend/entry /tmp/paperterm.sock' | grep -v grep >/dev/null" \
+    ssh "${ssh_options[@]}" "$host" "! ps | grep -F 'backend/entry /tmp/paperterm.sock' | grep -v grep >/dev/null" \
       || die "remote input is disabled while PaperTerm is open"
-    ssh -o BatchMode=yes "$host" /home/root/.local/bin/paperctl-tap "$1" "$2" "$3" "$4" "$duration"
+    ssh "${ssh_options[@]}" "$host" /home/root/.local/bin/paperctl-tap "$1" "$2" "$3" "$4" "$duration"
     ;;
   status)
     (($# == 0)) || die "status accepts no arguments"
-    ssh -o BatchMode=yes "$host" '
+    ssh "${ssh_options[@]}" "$host" '
       printf "xochitl="; systemctl is-active xochitl.service
       printf "screenshot="; test -p /run/xovi-mb && echo ready || echo unavailable
       printf "tap-helper="; test -x /home/root/.local/bin/paperctl-tap && echo ready || echo unavailable

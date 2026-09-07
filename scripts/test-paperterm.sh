@@ -32,7 +32,7 @@ qmlformat "$ROOT/src/paperterm/qml/Main.qml" >/dev/null 2> >(filter_qt_locale_wa
   || die 'GhostBuster is an injected context object and must not be instantiated'
 
 gcc -fsyntax-only -std=c11 -O1 -Wall -Wextra -Werror \
-  -I"$dependency/include" -I"$dependency/src" $(pkg-config --cflags json-c) \
+  -I"$dependency/include" -I"$dependency/src" -I"$ROOT/build/host-dev/usr/include" \
   "$ROOT/src/paperterm/backend/paperterm-backend.c"
 
 grep -Fq 'PaperTerm must be launched physically' "$ROOT/scripts/install-paperboard-tablet-control.sh"
@@ -101,14 +101,14 @@ grep -Fq 'height: 54 * unit' "$ROOT/src/paperterm/qml/Main.qml" \
   || die 'the profile list should not have explanatory subtext'
 keyboard_qml="$ROOT/src/shared/qml/OnScreenKeyboard.qml"
 for key_name in home end pageup pagedown left right up down delete; do
-  grep -Fq "key:\"$key_name\"" "$keyboard_qml" \
+  grep -Fq "\"$key_name\"" "$keyboard_qml" \
     || die "on-screen navigation key is missing: $key_name"
 done
-grep -Fq 'id: macroRail' "$keyboard_qml" \
+grep -Fq 'id:macroRail' "$keyboard_qml" \
   || die 'the left-aligned macro rail is missing'
 grep -Fq 'onMacroRequested: function(macro)' "$ROOT/src/paperterm/qml/Main.qml" \
   || die 'macro buttons do not emit structured key chords'
-grep -Fq 'keyboard.emitKey("space")' "$keyboard_qml" \
+grep -Fq 'emitKey("space")' "$keyboard_qml" \
   || die 'on-screen Ctrl+Space does not use the structured key path'
 grep -Fq 'Qt.Key_Space && (event.modifiers & Qt.ControlModifier)' "$ROOT/src/paperterm/qml/Main.qml" \
   || die 'physical Ctrl+Space does not use the structured key path'

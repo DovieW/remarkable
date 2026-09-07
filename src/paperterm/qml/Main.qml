@@ -19,6 +19,9 @@ Rectangle {
     property var macros: []
     property bool profilesLoaded: false
     property string notice: ""
+    property string lastProfileId: ""
+    property int displayWork: 0
+    property double lastInputAt: 0
     property string connectionError: ""
     property string statusText: "Starting PaperTerm"
     property string terminalText: ""
@@ -60,6 +63,7 @@ Rectangle {
 
     function fullRefresh() {
         visualChanges = 0
+        displayWork = 0
         lastFullRefresh = Date.now()
         ghostBuster.forceClearNow("paperterm")
     }
@@ -70,6 +74,7 @@ Rectangle {
     }
 
     function sendText(value) {
+        lastInputAt=Date.now()
         if (!sessionActive || !value.length) return
         var output = value
         if (shiftHeld && value.length === 1) output = value.toUpperCase()
@@ -89,6 +94,7 @@ Rectangle {
     }
 
     function sendKey(name) {
+        lastInputAt=Date.now()
         if (!sessionActive) return
         endpoint.sendMessage(3, JSON.stringify({key: name, ctrl: ctrlHeld, alt: altHeld, shift: shiftHeld}))
         ctrlHeld = false
@@ -97,6 +103,7 @@ Rectangle {
     }
 
     function sendMacro(macro) {
+        lastInputAt=Date.now()
         if (!sessionActive) return
         endpoint.sendMessage(3, JSON.stringify({
             key: macro.key,
@@ -114,6 +121,8 @@ Rectangle {
     }
 
     function startProfile(id) {
+        if(connectionPending)return
+        lastProfileId=id
         connectionError = ""
         disconnectRequested = false
         terminalText = ""
@@ -143,6 +152,7 @@ Rectangle {
 
     Keys.onPressed: function(event) {
         if (!sessionActive) return
+        lastInputAt=Date.now()
         var special = ""
         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) special = "enter"
         else if (event.key === Qt.Key_Backspace) special = "backspace"
@@ -198,7 +208,12 @@ Rectangle {
                     var snapshot = JSON.parse(contents)
                     var wasFollowing = root.followOutput || terminalFlick.atYEnd ||
                         terminalFlick.contentY >= terminalFlick.contentHeight - terminalFlick.height - 80
-                    root.terminalText = (snapshot.lines || []).join("\n")
+                    var nextText=(snapshot.lines || []).join("\n")
+                    if(nextText!==root.terminalText){
+                        root.displayWork+=Math.max(1,Math.abs(nextText.length-root.terminalText.length))
+                        if(root.displayWork>=600)idleRefresh.restart()
+                    }
+                    root.terminalText = nextText
                     root.sessionActive = !!snapshot.connected
                     root.terminalRows = Number(snapshot.rows) || root.terminalRows
                     root.terminalCols = Number(snapshot.cols) || root.terminalCols
@@ -246,6 +261,13 @@ Rectangle {
         }
     }
 
+    Timer {
+        id:idleRefresh;interval:1800;repeat:false
+        onTriggered: {
+            if(Date.now()-root.lastInputAt<1800){restart();return}
+            if(root.displayWork>=600)root.fullRefresh()
+        }
+    }
     Timer { interval: 350; running: true; repeat: false; onTriggered: root.fullRefresh() }
     Timer {
         id: requestProfiles
@@ -321,6 +343,11 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 8 * unit
             Rectangle {
+                width:100*unit;height:42*unit;color:paper;border.color:ink
+                Text {anchors.centerIn:parent;text:"REFRESH";font.pixelSize:15*unit;font.bold:true}
+                MouseArea {anchors.fill:parent;onClicked:root.fullRefresh()}
+            }
+            Rectangle {
                 visible: root.sessionActive
                 width: 132 * unit; height: 42 * unit
                 color: soft; border.color: ink; radius: 2 * unit
@@ -364,6 +391,12 @@ Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 topPadding: 40 * unit
                 spacing: 22 * unit
+                Rectangle {
+                    visible:root.lastProfileId.length>0
+                    width:parent.width;height:visible?70*unit:0;color:ink
+                    Text {anchors.centerIn:parent;text:"RECONNECT LAST SESSION";color:paper;font.pixelSize:22*unit}
+                    MouseArea {anchors.fill:parent;onClicked:root.startProfile(root.lastProfileId)}
+                }
                 Rectangle {
                     width: connectionColumn.width
                     height: visible ? 96 * unit : 0
@@ -448,7 +481,7 @@ Rectangle {
 
             Rectangle {
                 width: parent.width
-                height: parent.height - (root.keyboardVisible ? 470 * unit : 0)
+                height: parent.height - (root.keyboardVisible ? 470 * unit : 72 * unit)
                 color: paper
                 Flickable {
                     id: terminalFlick
@@ -512,6 +545,21 @@ Rectangle {
                 }
             }
 
+            Row {
+                visible:!root.keyboardVisible;width:parent.width;height:72*unit;spacing:4*unit
+                Repeater {
+                    model:[{label:"ESC",key:"escape"},{label:"TAB",key:"tab"},{label:"CTRL+C",key:"c",ctrl:true},
+                        {label:"←",key:"left"},{label:"↓",key:"down"},{label:"↑",key:"up"},{label:"→",key:"right"},
+                        {label:"PG UP",key:"pageup"},{label:"PG DN",key:"pagedown"}].concat(root.macros)
+                    Rectangle {
+                        required property var modelData
+                        width:(parent.width-4*unit*(9+root.macros.length))/(9+root.macros.length);height:68*unit
+                        color:tap.pressed?ink:soft;border.color:rule
+                        Text {anchors.centerIn:parent;text:modelData.label;color:tap.pressed?paper:ink;font.pixelSize:15*unit;font.bold:true}
+                        MouseArea {id:tap;anchors.fill:parent;onClicked:root.sendMacro(modelData)}
+                    }
+                }
+            }
             OnScreenKeyboard {
                 id: keyboard
                 visible: root.keyboardVisible
@@ -523,13 +571,13 @@ Rectangle {
                 ink: root.ink; paper: root.paper; rule: root.rule; soft: root.soft
                 onTextRequested: function(value, ctrl, alt) {
                     root.ctrlHeld=ctrl; root.altHeld=alt; root.shiftHeld=false
-                    root.sendText(value); root.changed(1)
+                    root.sendText(value)
                 }
                 onKeyRequested: function(value, ctrl, alt, shift) {
                     root.ctrlHeld=ctrl; root.altHeld=alt; root.shiftHeld=shift
-                    root.sendKey(value); root.changed(1)
+                    root.sendKey(value)
                 }
-                onMacroRequested: function(macro) { root.sendMacro(macro); root.changed(1) }
+                onMacroRequested: function(macro) { root.sendMacro(macro) }
             }
         }
 

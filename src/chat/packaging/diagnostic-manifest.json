@@ -1,0 +1,9 @@
+{
+  "name": "Chat Input Test",
+  "loadsBackend": true,
+  "entry": "/qml/Diagnostics.qml",
+  "id": "chat-diagnostic",
+  "version": "0.2.0",
+  "supportsScaling": true,
+  "canHaveMultipleFrontends": false
+}

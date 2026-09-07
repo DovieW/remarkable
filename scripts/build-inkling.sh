@@ -21,26 +21,17 @@ done
 
 mapfile -t environments < <(find "$sdk_root" -maxdepth 1 -type f -name 'environment-setup-*' -print)
 (( ${#environments[@]} == 1 )) || die "expected one SDK environment file under $sdk_root"
-if command -v rsvg-convert >/dev/null; then
-  icon_renderer=rsvg
-elif command -v ffmpeg >/dev/null; then
-  icon_renderer=ffmpeg
-else
-  die 'rsvg-convert or ffmpeg is required to render the icon'
-fi
+build_directory="$(realpath -m "$build_directory")"
+[[ "$build_directory" == "$ROOT/build/"* ]] || die "build directory must be beneath repository build/"
 $clean && rm -rf "$build_directory"
 # shellcheck disable=SC1090
 source "${environments[0]}"
-export LANG=en_US.utf8 LC_ALL=en_US.utf8
+export LANG=C.utf8 LC_ALL=C.utf8
 mkdir -p "$build_directory/backend"
-(cd "$ROOT/src/inkling" && "$OECORE_NATIVE_SYSROOT/usr/libexec/rcc" --binary -o "$build_directory/resources.rcc" application.qrc)
+(cd "$ROOT/src/inkling" && "$OECORE_NATIVE_SYSROOT/usr/libexec/rcc" --binary --format-version 1 -o "$build_directory/resources.rcc" application.qrc)
 install -m 0644 "$ROOT/src/inkling/packaging/manifest.json" "$build_directory/manifest.json"
 install -m 0644 "$ROOT/src/inkling/prompt.txt" "$build_directory/prompt.txt"
-if [[ $icon_renderer == rsvg ]]; then
-  rsvg-convert --width 100 --height 100 --output "$build_directory/icon.png" "$ROOT/src/inkling/packaging/icon.svg"
-else
-  ffmpeg -loglevel error -i "$ROOT/src/inkling/packaging/icon.svg" -vf scale=100:100 -frames:v 1 "$build_directory/icon.png"
-fi
+install -m 0644 "$ROOT/src/inkling/packaging/icon.png" "$build_directory/icon.png"
 read -r -a compiler <<<"$CC"
 read -r -a json_c_cflags <<<"$(pkg-config --cflags json-c)"
 read -r -a cairo_cflags <<<"$(pkg-config --cflags cairo)"

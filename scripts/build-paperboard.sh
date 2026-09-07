@@ -51,10 +51,11 @@ done
 mapfile -t environment_files < <(find "$sdk_root" -maxdepth 1 -type f -name 'environment-setup-*' -print)
 (( ${#environment_files[@]} == 1 )) \
   || die "expected one SDK environment file under $sdk_root; run scripts/setup-paperboard-sdk.sh"
-rsvg_binary="$(command -v rsvg-convert)" || die "rsvg-convert is required to render the AppLoad icon"
 export LANG=C.utf8
 export LC_ALL=C.utf8
 
+build_directory="$(realpath -m "$build_directory")"
+[[ "$build_directory" == "$REPOSITORY_ROOT/build/"* ]] || die "build directory must be beneath repository build/"
 if $clean; then
   rm -rf "$build_directory"
 fi
@@ -69,14 +70,12 @@ rcc_binary="$OECORE_NATIVE_SYSROOT/usr/libexec/rcc"
 mkdir -p "$build_directory"
 (
   cd "$REPOSITORY_ROOT/src/paperboard"
-  "$rcc_binary" --binary -o "$build_directory/resources.rcc" application.qrc \
+  "$rcc_binary" --binary --format-version 1 -o "$build_directory/resources.rcc" application.qrc \
     2> >(filter_qt_locale_warning)
 )
 cp "$REPOSITORY_ROOT/src/paperboard/packaging/manifest.json" \
   "$build_directory/manifest.json"
-"$rsvg_binary" --width 100 --height 100 \
-  --output "$build_directory/icon.png" \
-  "$REPOSITORY_ROOT/src/paperboard/packaging/icon.svg"
+install -m 0644 "$REPOSITORY_ROOT/src/paperboard/packaging/icon.png" "$build_directory/icon.png"
 mkdir -p "$build_directory/backend"
 read -r -a compiler <<< "$CC"
 read -r -a json_c_cflags <<< "$(pkg-config --cflags json-c)"

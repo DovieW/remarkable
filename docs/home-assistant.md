@@ -16,3 +16,9 @@ mode-0600 files or a secret manager. A dashboard is not automatically a Home
 Assistant web dashboard: interactive browser dashboards are too broad for the
 tablet security model. Paperboard instead renders explicit agent-controlled
 widgets and emits structured events.
+# Durable dispatch state
+
+Set HA_STATE_FILE to a private persistent file before running the adapter.
+Initial backlog is skipped; uncertain calls are never automatically replayed.
+See [lifecycle migration notes](experience-lifecycle.md#home-assistant-migration)
+for acknowledgement retries, stale-lock recovery, and rollout requirements.

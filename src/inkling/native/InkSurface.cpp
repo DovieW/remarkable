@@ -60,6 +60,10 @@ InkSurface::InkSurface(QQuickItem *parent) : QQuickPaintedItem(parent) {
 QVariantList InkSurface::strokes() const { return m_strokes; }
 
 void InkSurface::setStrokes(const QVariantList &strokes) {
+    bool appendOnly = strokes.size() >= m_strokes.size();
+    for (int index = 0; appendOnly && index < m_strokes.size(); ++index)
+        appendOnly = strokes[index] == m_strokes[index];
+    if (!appendOnly) m_cacheInvalid = true;
     bool pendingCommitOnly = !m_pendingCommit.isEmpty() && strokes.size() == m_strokes.size() + 1 &&
                              strokes.last().toMap() == m_pendingCommit;
     for (int index = 0; pendingCommitOnly && index < m_strokes.size(); ++index)
@@ -83,16 +87,31 @@ bool InkSurface::drawing() const { return m_drawing; }
 
 void InkSurface::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) {
     QQuickPaintedItem::geometryChange(newGeometry, oldGeometry);
-    if (newGeometry.size() != oldGeometry.size()) update();
+    if (newGeometry.size() != oldGeometry.size()) { m_cacheInvalid = true; update(); }
 }
 
 void InkSurface::paint(QPainter *painter) {
     painter->setRenderHint(QPainter::Antialiasing, false);
-    for (const QVariant &entry : m_strokes) {
+    const QSize pixels(qCeil(width()), qCeil(height()));
+    if (pixels.isEmpty()) return;
+    if (m_completed.size() != pixels || m_cacheInvalid) {
+        m_completed = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
+        m_completed.fill(Qt::transparent);
+        m_cachedStrokes = 0;
+        m_cacheInvalid = false;
+    }
+    // Completed strokes are rasterized once. Dirty pen updates no longer unpack
+    // every QVariant point and replay the entire page on each input event.
+    QPainter cachePainter(&m_completed);
+    cachePainter.setRenderHint(QPainter::Antialiasing, false);
+    for (; m_cachedStrokes < m_strokes.size(); ++m_cachedStrokes) {
+        const QVariant &entry = m_strokes[m_cachedStrokes];
         const QVariantMap stroke = entry.toMap();
-        paintStroke(painter, pointsFromVariant(stroke.value(QStringLiteral("points"))),
+        paintStroke(&cachePainter, pointsFromVariant(stroke.value(QStringLiteral("points"))),
                     stroke.value(QStringLiteral("tool")).toString(), width(), height());
     }
+    cachePainter.end();
+    painter->drawImage(QPointF(0, 0), m_completed);
     paintStroke(painter, m_current, m_tool, width(), height());
 }
 

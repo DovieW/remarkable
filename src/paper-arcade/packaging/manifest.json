@@ -1,0 +1,9 @@
+{
+  "name": "Paper Arcade",
+  "loadsBackend": true,
+  "entry": "/qml/Main.qml",
+  "id": "paper-arcade",
+  "version": "0.6.2",
+  "supportsScaling": true,
+  "canHaveMultipleFrontends": false
+}

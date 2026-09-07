@@ -72,23 +72,35 @@ function textContent(content:unknown){
   return typeof content==="string"?content:"";
 }
 
-async function history(sessionKey:string,entry:any){
-  if(!entry?.sessionFile)return[];
-  try{
-    const lines=(await readFile(entry.sessionFile,"utf8")).split("\n");
+type TranscriptReader = (identity:{agentId:string;sessionKey:string;sessionId:string;config?:any})=>Promise<any[]>;
+const readTranscript:TranscriptReader=async(identity)=>{
+  const sdk=await import("openclaw/plugin-sdk/session-transcript-runtime");
+  return sdk.readVisibleSessionTranscriptMessageEntries(identity);
+};
+async function history(sessionKey:string,entry:any,agentId?:string,reader:TranscriptReader=readTranscript,config?:any){
+    let rows:any[];
+    if(agentId&&entry?.sessionId){
+      // SQLite identities are not file paths. Use the host's active-branch,
+      // visibility-aware reader, preserving ownership and the exact session ID.
+      rows=await reader({agentId,sessionKey,sessionId:entry.sessionId,config});
+    }else if(entry?.sessionFile&&!String(entry.sessionFile).startsWith("sqlite:")){
+      rows=(await readFile(entry.sessionFile,"utf8")).split("\n").filter(line=>line.trim()).map(line=>JSON.parse(line));
+    }else return [];
     const messages:any[]=[];
-    for(const line of lines){
-      if(!line.trim())continue;
-      const row=JSON.parse(line),message=row.message??(row.type==="message"?row:undefined);
+    for(const row of rows){
+      const message=row.message??(row.type==="message"?row:undefined);
       if(!message||!["user","assistant"].includes(message.role))continue;
-      const body=textContent(message.content??message.text);if(!body)continue;
-      const created=new Date(message.timestamp??row.timestamp??Date.now()).toISOString();
+      const rawBody=textContent(message.content??message.text);if(!rawBody)continue;
+      const body=rawBody.length>128*1024?rawBody.slice(0,128*1024-40)+"\n[Message truncated for tablet display]":rawBody;
+      const created=new Date(message.timestamp??row.createdAt??row.timestamp??entry.updatedAt??0).toISOString();
       const previous=messages.at(-1);
       if(message.role==="assistant"&&previous?.role==="assistant"&&previous.body===body)continue;
-      messages.push({id:String(message.id??row.id??stableId(sessionKey,message.role,created,body)),session_key:sessionKey,role:message.role,status:"complete",body,asset_id:null,run_id:null,created_at:created});
+      messages.push({id:String(row.entryId??message.id??row.id??stableId(sessionKey,message.role,created,body)),session_key:sessionKey,role:message.role,status:"complete",body,asset_id:null,run_id:null,created_at:created});
     }
-    return messages.slice(-500);
-  }catch{return[];}
+    let bytes=0;
+    return messages.slice(-500).reverse().filter(message=>{
+      bytes+=Buffer.byteLength(JSON.stringify(message));return bytes<=8*1024*1024;
+    }).reverse();
 }
 
 function derivedTitle(messages:any[],channel:string,updatedAt:unknown){
@@ -102,13 +114,18 @@ function derivedTitle(messages:any[],channel:string,updatedAt:unknown){
   return `${name} chat · ${date}`;
 }
 
+function agentRows(api:Api){
+  const entries=api.config?.agents?.entries;
+  if(entries&&typeof entries==="object"&&!Array.isArray(entries))return Object.entries(entries).map(([id,value])=>({...value as object,id}));
+  return Array.isArray(api.config?.agents?.list)?api.config.agents.list:[];
+}
 function agentIds(api:Api){
-  const rows=Array.isArray(api.config?.agents?.list)?api.config.agents.list:[];
+  const rows=agentRows(api);
   return[...new Set(["main",...rows.map((row:any)=>String(row.id||"")).filter(Boolean)])];
 }
 
 function agentNames(api:Api){
-  const rows=Array.isArray(api.config?.agents?.list)?api.config.agents.list:[];
+  const rows=agentRows(api);
   const names=new Map<string,string>([["main","Main"]]);
   for(const row of rows){
     const id=String(row?.id||"").trim();
@@ -152,37 +169,52 @@ function shouldImportSession(key:string,entry:any,owned:Map<string,string>,mode:
 
 function entries(api:Api){
   const seen=new Map<string,{agentId:string;entry:any}>();
-  for(const agentId of agentIds(api))for(const row of api.runtime.agent.session.listSessionEntries({agentId})??[]){
+  for(const agentId of agentIds(api))for(const row of api.runtime.agent.session.listSessionEntries({agentId,readOnly:true})??[]){
     if(row?.sessionKey&&!seen.has(row.sessionKey))seen.set(row.sessionKey,{agentId,entry:row.entry});
   }
   return seen;
 }
 
-async function inventory(api:Api,owned:Map<string,string>=ownedSessions,mode:ImportMode=paperChatImportMode()){
+function channelFor(key:string,entry:any){
+  const delivery=entry.delivery?.kind==="external"?entry.delivery:undefined;
+  return String(delivery?.context?.channel||delivery?.origin?.surface||delivery?.origin?.provider||entry.lastChannel||entry.origin?.surface||entry.origin?.provider||directSessionIdentity(key)?.channel||"web");
+}
+async function inventory(api:Api,owned:Map<string,string>=ownedSessions,mode:ImportMode=paperChatImportMode(),reader:TranscriptReader=readTranscript){
   const selected=[...entries(api)].filter(([key,{entry}])=>shouldImportSession(key,entry,owned,mode))
     .sort((left,right)=>Number(right[1].entry?.updatedAt||0)-Number(left[1].entry?.updatedAt||0)).slice(0,100);
   const messages:any[]=[];
   const replaceSessionMessages:string[]=[];
-  for(const [key,{entry}] of selected){
+  const versions=new Map<string,string>();
+  const titles=new Map<string,string>();
+  for(const [key,{agentId,entry}] of selected){
     if(isPaperChatKey(key)&&owned.has(key))continue;
-    const version=String(entry?.updatedAt||"");if(historyVersions.get(key)===version)continue;
-    const imported=await history(key,entry);
-    messages.push(...imported);replaceSessionMessages.push(key);historyVersions.set(key,version);
-    const channel=String(entry.lastChannel||entry.origin?.surface||entry.origin?.provider||"web");
-    derivedTitles.set(key,derivedTitle(imported,channel,entry.updatedAt));
+    const version=JSON.stringify([entry.sessionId,entry.updatedAt,entry.lifecycleRevision]);if(historyVersions.get(key)===version)continue;
+    const imported=await history(key,entry,agentId,reader,api.config);
+    messages.push(...imported);replaceSessionMessages.push(key);versions.set(key,version);
+    titles.set(key,derivedTitle(imported,channelFor(key,entry),entry.updatedAt));
   }
   const sessions=selected.map(([key,{agentId,entry}])=>{
-    const channel=String(entry.lastChannel||entry.origin?.surface||entry.origin?.provider||"web");
+    const channel=channelFor(key,entry);
     const marker=paperChatMarker(entry);
     const explicit=String(marker?.title||entry.label||entry.displayName||"").trim();
     const usefulExplicit=explicit&&explicit.toLowerCase()!=="conversation";
     const source=isPaperChatKey(key)?"paperchat":"openclaw";
     const preserveTitle=source==="paperchat"&&!usefulExplicit;
-    const title=usefulExplicit?explicit:directSessionTitle(key,channel)||derivedTitles.get(key)||derivedTitle([],channel,entry.updatedAt);
+    const title=usefulExplicit?explicit:directSessionTitle(key,channel)||titles.get(key)||derivedTitles.get(key)||derivedTitle([],channel,entry.updatedAt);
     return{session_key:key,agent_id:agentId,channel,title,source,preserve_title:preserveTitle,updated_at:new Date(entry.updatedAt||Date.now()).toISOString(),archived:Boolean(entry.archivedAt),run_status:activeRuns.has(key)?"working":"idle",run_id:null};
   });
   const names=agentNames(api);
-  return{inventory_complete:true,inventory_generation:new Date().toISOString(),agents:agentIds(api).map((id)=>({id,name:names.get(id)||id})),sessions,messages,replace_session_messages:replaceSessionMessages};
+  const payload={inventory_complete:true,inventory_generation:new Date().toISOString(),agents:agentIds(api).map((id)=>({id,name:names.get(id)||id})),sessions,messages,replace_session_messages:replaceSessionMessages};
+  // Only a successful relay acknowledgement commits the import watermark.
+  pendingInventories.set(payload,{versions,titles});
+  return payload;
+}
+const pendingInventories=new WeakMap<object,{versions:Map<string,string>;titles:Map<string,string>}>();
+function commitInventory(payload:object){
+  const pending=pendingInventories.get(payload);if(!pending)return;
+  for(const [key,value] of pending.versions)historyVersions.set(key,value);
+  for(const [key,value] of pending.titles)derivedTitles.set(key,value);
+  pendingInventories.delete(payload);
 }
 
 async function sync(payload:Record<string,unknown>,signal?:AbortSignal){
@@ -252,8 +284,18 @@ async function flushSync(api:Api,inventoryDue:boolean,signal:AbortSignal){
   const base=inventoryDue?await inventory(api):{inventory_complete:false,inventory_generation:null,agents:[],sessions:[],messages:[],replace_session_messages:[]};
   const done=[...receipts.values()];
   if(!inventoryDue&&!done.length)return;
-  await sync({...base,receipts:done,error:null},signal);
+  await publishInventory(base,done,(payload)=>sync(payload,signal));
+  commitInventory(base);
   for(const receipt of done)receipts.delete(receipt.id);
+}
+async function publishInventory(base:any,done:Receipt[],send:(payload:Record<string,unknown>)=>Promise<unknown>){
+  // Each transcript replacement is atomic and fits the relay's 1000-message /
+  // 12 MiB request limits. Reconcile the full inventory only after all succeed.
+  for(const key of base.replace_session_messages){
+    await send({inventory_complete:false,agents:base.agents,sessions:base.sessions.filter((s:any)=>s.session_key===key),
+      messages:base.messages.filter((m:any)=>m.session_key===key),replace_session_messages:[key],receipts:[],error:null});
+  }
+  await send({...base,messages:[],replace_session_messages:[],receipts:done,error:null});
 }
 
 async function run(api:Api,logger:Logger,signal:AbortSignal){
@@ -269,5 +311,5 @@ async function run(api:Api,logger:Logger,signal:AbortSignal){
   }
 }
 
-export const __testing={inventory,textContent,stableId,derivedTitle,history,shouldImportSession,paperChatMarker,directSessionIdentity,directSessionTitle};
+export const __testing={inventory,textContent,stableId,derivedTitle,history,shouldImportSession,paperChatMarker,directSessionIdentity,directSessionTitle,commitInventory,publishInventory};
 export default{id:"paperchat",name:"Paperboard Chat",description:"Private Paper Pure chat bridge",register(api:Api){api.registerService({id:"paperchat-bridge",start:async()=>{controller=new AbortController();await loadState();api.logger.info("paperchat bridge starting");void run(api,api.logger,controller.signal);},stop:async()=>{controller?.abort();for(const run of activeRuns.values())run.abort();await Promise.allSettled(jobs.values());controller=undefined;}});}};

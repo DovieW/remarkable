@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QPointF>
+#include <QImage>
 #include <QQuickPaintedItem>
 #include <QString>
 #include <QVariantList>
@@ -50,4 +51,7 @@ private:
     QVariantMap m_pendingCommit;
     bool m_commitAccepted = false;
     bool m_drawing = false;
+    QImage m_completed;
+    int m_cachedStrokes = 0;
+    bool m_cacheInvalid = true;
 };

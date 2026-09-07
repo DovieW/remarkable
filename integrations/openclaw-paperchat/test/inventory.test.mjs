@@ -6,6 +6,43 @@ import test from "node:test";
 
 import { __testing } from "../dist/index.js";
 
+test("current agent map and identity-based SQLite history preserve ownership and delivery",async()=>{
+  const seen=[];const identityReads=[];
+  const key="agent:phone:sms:direct:+15550001111";
+  const entry={sessionId:"sqlite-session",updatedAt:1234,delivery:{kind:"external",context:{channel:"sms"},origin:{provider:"sms"}}};
+  const api={config:{agents:{entries:{main:{name:"Main"},phone:{name:"Phone"}}}},runtime:{agent:{session:{listSessionEntries:({agentId,readOnly})=>{
+    assert.equal(readOnly,true);seen.push(agentId);return agentId==="phone"?[{sessionKey:key,entry}]:[];
+  }}}}};
+  const reader=async(identity)=>{identityReads.push(identity);return [
+    {entryId:"sqlite-user",createdAt:"2026-09-06T00:00:00.000Z",message:{role:"user",content:"Hello"}},
+    {entryId:"sqlite-tool",message:{role:"toolResult",content:"Internal tool output"}},
+    {entryId:"sqlite-assistant",createdAt:"2026-09-06T00:00:01.000Z",message:{role:"assistant",content:[{type:"text",text:"Hi"}]}}
+  ];};
+  const first=await __testing.inventory(api,new Map(),"managed",reader);
+  assert.deepEqual(seen,["main","phone"]);assert.equal(identityReads[0].agentId,"phone");
+  assert.equal(identityReads[0].sessionKey,key);assert.equal(identityReads[0].sessionId,"sqlite-session");
+  assert.equal(first.sessions[0].channel,"sms");assert.equal(first.sessions[0].agent_id,"phone");
+  assert.deepEqual(first.messages.map(m=>[m.id,m.body]),[["sqlite-user","Hello"],["sqlite-assistant","Hi"]]);
+  const retry=await __testing.inventory(api,new Map(),"managed",reader);
+  assert.equal(retry.messages.length,2,"unacknowledged imports must be retried");
+  __testing.commitInventory(retry);
+  assert.equal((await __testing.inventory(api,new Map(),"managed",reader)).messages.length,0);
+  entry.sessionId="replacement-session";
+  await assert.rejects(__testing.inventory(api,new Map(),"managed",async()=>{throw new Error("unavailable");}),/unavailable/);
+  assert.equal((await __testing.inventory(api,new Map(),"managed",reader)).messages.length,2);
+});
+
+test("large inventories publish atomic per-session replacements before reconciliation",async()=>{
+  const sessions=[{session_key:"session-a"},{session_key:"session-b"},{session_key:"session-c"}];
+  const base={inventory_complete:true,agents:[],sessions,replace_session_messages:sessions.map(s=>s.session_key),
+    messages:sessions.flatMap(s=>Array.from({length:500},(_,i)=>({session_key:s.session_key,id:String(i)})))};
+  const calls=[];await __testing.publishInventory(base,[],async p=>calls.push(p));
+  assert.equal(calls.length,4);assert.ok(calls.slice(0,3).every(p=>!p.inventory_complete&&p.messages.length===500));
+  assert.equal(calls[3].inventory_complete,true);assert.equal(calls[3].sessions.length,3);assert.equal(calls[3].messages.length,0);
+  const failed=[];await assert.rejects(__testing.publishInventory(base,[],async p=>{failed.push(p);throw new Error("offline");}));
+  assert.equal(failed.length,1);assert.equal(failed[0].inventory_complete,false);
+});
+
 test("inventory bounds visible sessions and imports only user-facing history", async () => {
   const root = await mkdtemp(join(tmpdir(), "paperchat-inventory-"));
   try {

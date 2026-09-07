@@ -51,6 +51,9 @@ test("Chat keeps an encrypted idempotent outbox and bounded device snapshot", as
   assert.equal(snapshot.json().sessions[0].title, "Private plan");
   assert.equal(snapshot.json().sessions[0].message_count, 1);
   assert.equal(snapshot.json().messages[0].body, "Ready.");
+  const otherConversation = await current.app.inject({ method: "GET", url: "/v2/device/pure-one/chat/poll?cursor=0&wait=0&session=paperchat:another-session", headers: deviceHeaders });
+  assert.ok(otherConversation.json().actions.some((receipt: { id: string; session_key: string }) => receipt.id === action.id && receipt.session_key === sessionKey));
+  assert.deepEqual(otherConversation.json().messages, []);
   await current.app.inject({ method: "POST", url: "/v2/integrations/openclaw/pure-one/chat/sync", headers: clientHeaders, payload: {
     replace_session_messages: [sessionKey],
     messages: [{ id: "assistant-reconciled", session_key: sessionKey, role: "assistant", status: "complete", body: "Reconciled.", created_at: new Date().toISOString() }],

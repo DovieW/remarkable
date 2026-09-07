@@ -33,7 +33,7 @@ while (($#)); do
     --core-only) core_only=true; shift ;;
     --allow-missing-app)
       (($# >= 2)) || die '--allow-missing-app requires a value'
-      [[ "$2" == paperboard || "$2" == paperterm || "$2" == chat ]] || die 'unsupported application'
+      [[ "$2" == paperboard || "$2" == paperterm || "$2" == chat || "$2" == inkling || "$2" == paper-arcade || "$2" == chat-diagnostic ]] || die 'unsupported application'
       allow_missing+=(--allow-missing-app "$2")
       shift 2
       ;;

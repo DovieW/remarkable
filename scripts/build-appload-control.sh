@@ -60,8 +60,11 @@ git -C "$output/appload" apply --check "$root/patches/appload/0004-avoid-rcc-sig
 git -C "$output/appload" apply "$root/patches/appload/0004-avoid-rcc-sigpipe.patch"
 git -C "$output/appload" apply --check --unidiff-zero "$root/patches/appload/0005-register-inkling-native-surface.patch"
 git -C "$output/appload" apply --unidiff-zero "$root/patches/appload/0005-register-inkling-native-surface.patch"
+git -C "$output/appload" apply --check --unidiff-zero "$root/patches/appload/0006-return-to-launcher.patch"
+git -C "$output/appload" apply --unidiff-zero "$root/patches/appload/0006-return-to-launcher.patch"
 install -m 0644 "$root/src/inkling/native/InkSurface.cpp" "$output/appload/src/InkSurface.cpp"
 install -m 0644 "$root/src/inkling/native/InkSurface.h" "$output/appload/src/InkSurface.h"
+install -m 0644 "$root/src/shared/native/TextNavigation.h" "$output/appload/src/TextNavigation.h"
 
 if [[ -n ${XOVI_REPO:-} ]]; then
   test "$(git -C "$XOVI_REPO" rev-parse HEAD)" = "$xovi_commit" || {

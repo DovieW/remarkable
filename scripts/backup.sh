@@ -7,6 +7,7 @@ readonly PROGRAM_NAME="${0##*/}"
 host="${REMARKABLE_HOST:-remarkable}"
 destination_root="${REMARKABLE_BACKUP_DIR:-$HOME/remarkable-backups}"
 include_sensitive_config=false
+include_app_state=false
 dry_run=false
 
 usage() {
@@ -22,6 +23,8 @@ Options:
   --include-sensitive-config  Include xochitl.conf in plaintext. This file may
                               contain the generated root password. Use only on
                               encrypted storage.
+  --include-app-state         Include Chat, Inkling, and Arcade user state, but
+                              not credentials or application configuration.
   --dry-run                    Verify access and print the planned destination
   -h, --help                   Show this help
 EOF
@@ -46,6 +49,10 @@ while (($#)); do
       ;;
     --include-sensitive-config)
       include_sensitive_config=true
+      shift
+      ;;
+    --include-app-state)
+      include_app_state=true
       shift
       ;;
     --dry-run)
@@ -74,7 +81,7 @@ ssh_options=(
   -o KbdInteractiveAuthentication=no
 )
 
-ssh "${ssh_options[@]}" "$host" 'test "$(id -u)" = 0' \
+ssh "${ssh_options[@]}" "$host" 'test "$(id -u)" = 0 && test "$(hostname)" = imx93-tatsu && test "$(uname -m)" = aarch64' \
   || die "key-authenticated root SSH failed for $host"
 
 image_version="$({
@@ -92,6 +99,7 @@ if $dry_run; then
   printf 'Device OS image: %s\n' "$image_version"
   printf 'Planned backup: %s\n' "$final_directory"
   printf 'Sensitive configuration: %s\n' "$include_sensitive_config"
+  printf 'Custom application user state: %s\n' "$include_app_state"
   exit 0
 fi
 
@@ -161,6 +169,22 @@ ssh "${ssh_options[@]}" "$host" \
 tar -tzf "$staging_directory/documents-xochitl.tar.gz" >/dev/null \
   || die "document archive verification failed"
 
+if $include_app_state; then
+  printf 'Streaming custom application user state (no credentials)...\n'
+  ssh "${ssh_options[@]}" "$host" '
+    set -eu
+    cd /home/root/.local/share
+    set --
+    for app in chat inkling paper-arcade; do
+      test ! -L "$app" || exit 1
+      if test -d "$app"; then set -- "$@" "$app"; fi
+    done
+    if test "$#" -gt 0; then tar -cf - "$@"; else tar -cf - -T /dev/null; fi
+  ' | gzip -9 > "$staging_directory/application-state.tar.gz"
+  tar -tzf "$staging_directory/application-state.tar.gz" >/dev/null \
+    || die 'application state archive verification failed'
+fi
+
 if $include_sensitive_config; then
   printf '%s\n' \
     'WARNING: copying xochitl.conf, which may contain the root password in plaintext.' >&2
@@ -184,6 +208,12 @@ Source SSH alias: $host
 OS image: $image_version
 Snapshot type: live, read-only user-data copy
 Sensitive xochitl.conf included: $include_sensitive_config
+Custom application user state included: $include_app_state
+
+Application state is private user data. It excludes .config credentials,
+terminal SSH keys/profiles, and the relay database/encryption key. Those require
+a separate encrypted recovery procedure. Application archives restore beneath
+/home/root/.local/share only; do not restore them over a running application.
 
 The stock UI remained running while this archive was created. This follows the
 community guide's copy-based approach and avoids interrupting normal service,

@@ -8,7 +8,7 @@ Rectangle {
     color: "#ffffff"
     focus: true
     signal close
-    function unloading() { endpoint.terminate() }
+    function unloading() { flushDraft(); endpoint.terminate() }
 
     readonly property color ink: "#171713"
     readonly property color muted: "#68665f"
@@ -28,21 +28,57 @@ Rectangle {
     property string listMode: "inbox"
     property bool keyboardVisible: false
     property string inputMode: "message"
-    property string editorText: ""
-    property string draftText: ""
+    property alias editorText: composer.text
+    readonly property string draftText: (drafts[selectedSession] || {}).text || ""
+    property var drafts: ({})
+    property var pending: ({})
+    property bool restoringEditor: false
+    property bool moreActions: false
+    property bool newReply: false
+    property bool diagnosticMode: false
+    property double draftClock: Date.now()
+    readonly property var selectedPending: pendingFor(selectedSession)
+    property bool draftsLoaded: false
     property string searchText: ""
     property string statusText: "Connecting"
-    property string pendingActionId: ""
-    property string pendingKind: ""
-    property string pendingLabel: ""
-    property string pendingMessageId: ""
-    property bool pendingAccepted: false
+    readonly property string pendingActionId: selectedPending ? selectedPending.id : ""
+    readonly property string pendingKind: selectedPending ? selectedPending.kind : ""
+    readonly property string pendingLabel: selectedPending ? selectedPending.label : ""
     property string resultText: ""
     property bool resultError: false
     property var undoAction: null
     property int refreshWeight: 0
     property double lastBackAt: 0
     property string messageRevision: ""
+    property bool followLatest: true
+    property bool scrollScheduled: false
+
+    function settleScroll() {
+        if(!followLatest||scrollScheduled||messageList.moving)return
+        scrollScheduled=true
+        Qt.callLater(function(){
+            scrollScheduled=false
+            if(followLatest&&!messageList.moving){
+                messageList.forceLayout()
+                messageList.positionViewAtEnd()
+                newReply=false
+            }
+        })
+    }
+    function scrollToBottom() {
+        messageList.cancelFlick();followLatest=true;newReply=false;settleScroll()
+    }
+    function readingAnchor() {
+        // Preserve a visible message, not the estimated offset of a virtual list.
+        for(var y=0;y<messageList.height;y+=8){
+            var index=messageList.indexAt(1,messageList.contentY+y)
+            if(index>=0){
+                var item=messageList.itemAtIndex(index)
+                if(item)return {id:messages[index].id,index:index,offset:item.y-messageList.contentY}
+            }
+        }
+        return null
+    }
 
     function uuid() {
         var seed = Date.now().toString(16) + Math.floor(Math.random() * 0x7fffffff).toString(16)
@@ -54,23 +90,62 @@ Rectangle {
         for (var i=0;i<sessions.length;i++) if (sessions[i].session_key===selectedSession) return sessions[i]
         return null
     }
-    function queueAction(value, label, undo) {
-        if (pendingActionId.length) return false
-        pendingActionId=value.id; pendingKind=value.kind; pendingLabel=label; pendingMessageId=value.message_id||""; pendingAccepted=false
-        resultText=label+"…"; resultError=false; undoAction=undo||null
-        post(value); return true
+    function pendingFor(session) {
+        for(var id in pending)if(pending[id].session_key===session && pending[id].kind!=="abort")return pending[id]
+        return null
+    }
+    function queueAction(value,label,undo) {
+        if(value.kind!=="abort" && pendingFor(value.session_key))return false
+        for(var id in pending)if(pending[id].session_key===value.session_key&&pending[id].kind===value.kind)return false
+        var copy=Object.assign({},pending)
+        copy[value.id]=Object.assign({},value,{label:label,accepted:false,draftRevision:(drafts[value.session_key]||{}).revision})
+        pending=copy;resultText=label+"…";resultError=false;undoAction=undo||null
+        post(value);return true
+    }
+    function rememberDraft() {
+        if(restoringEditor||!selectedSession.length||inputMode!=="message")return
+        var old=drafts[selectedSession]||{},copy=Object.assign({},drafts)
+        copy[selectedSession]={text:editorText,cursor:composer.cursorPosition,
+            revision:old.text===editorText?old.revision:++draftClock}
+        drafts=copy;draftTimer.restart()
+    }
+    function flushDraft() {
+        draftTimer.stop()
+        if(!selectedSession.length||!drafts[selectedSession])return
+        endpoint.sendMessage(4,JSON.stringify({session_key:selectedSession,draft:drafts[selectedSession]}))
+    }
+    function restoreDraft() {
+        restoringEditor=true
+        var d=drafts[selectedSession]||{text:"",cursor:0}
+        editorText=d.text||"";composer.cursorPosition=Math.min(editorText.length,d.cursor||0)
+        restoringEditor=false
+    }
+    function applyDrafts(contents) {
+        try {
+            var raw=JSON.parse(contents),incoming={}
+            if(!raw||typeof raw!=="object"||Array.isArray(raw))throw new Error("invalid drafts")
+            for(var name in raw){var d=raw[name];if(d&&typeof d.text==="string"&&typeof d.cursor==="number"&&typeof d.revision==="number")incoming[name]=d}
+            var copy=Object.assign({},incoming,drafts)
+            drafts=copy;draftsLoaded=true
+            for(var key in incoming)draftClock=Math.max(draftClock,Number(incoming[key].revision)||0)
+            if(inputMode==="message")restoreDraft()
+        }catch(e){resultText="Could not restore drafts.";resultError=true}
     }
     function selectSession(item) {
-        selectedSession=item.session_key; selectedTitle=item.title; selectedAgent=item.agent_id
-        conversationOpen=true; keyboardVisible=false; inputMode="message"; editorText=draftText;messageRevision=""
+        rememberDraft();flushDraft()
+        selectedSession=item.session_key;selectedTitle=item.title;selectedAgent=item.agent_id
+        conversationOpen=true;keyboardVisible=false;inputMode="message";moreActions=false
+        followLatest=true;restoreDraft();messageRevision="";messages=[];newReply=false
         endpoint.sendMessage(1,selectedSession)
         post({id:uuid(),kind:"mark_read",session_key:selectedSession,value:true})
         ghostBuster.forceClearNow("chat open")
     }
     function returnToConversationList() {
         var now=Date.now();if(now-lastBackAt<700)return
-        lastBackAt=now;conversationOpen=false;keyboardVisible=false;inputMode="message";editorText=draftText
+        rememberDraft();flushDraft()
+        lastBackAt=now;conversationOpen=false;keyboardVisible=false;moreActions=false;inputMode="message"
         selectedSession="";selectedTitle="Chat";selectedAgent="";messages=[];actions=[];messageRevision=""
+        restoringEditor=true;editorText="";restoringEditor=false
         endpoint.sendMessage(1,"__list__")
         Qt.callLater(function(){ghostBuster.forceClearNow("chat list return")})
     }
@@ -87,29 +162,33 @@ Rectangle {
         var labels={send:"Sent",create:"Created",rename:"Renamed",pin:"Updated",archive:"Updated",hide:"Removed",restore:"Restored",abort:"Stopped",retry:"Retried",regenerate:"Regenerated"}
         return labels[kind]||"Done"
     }
-    function revisionFor(rows) {
-        if(!rows.length)return "empty"
-        var last=rows[rows.length-1]
-        return rows.length+":"+String(last.id||"")+":"+String(last.status||"")+":"+String(last.body||"").length
+    function revisionFor(rows) {return JSON.stringify(rows)}
+    function openEditor(mode,text) {
+        if(inputMode==="message"){rememberDraft();flushDraft()}
+        inputMode=mode;restoringEditor=true;editorText=text||"";restoringEditor=false
+        if(mode==="new")selectedAgent=agents.length===1?agents[0].id:""
+        keyboardVisible=true;composer.activate()
     }
-    function openEditor(mode, text) { inputMode=mode; editorText=text||""; keyboardVisible=true; forceActiveFocus() }
     function submitInput() {
-        var value=editorText.trim(); if(!value.length||pendingActionId.length)return
+        var value=editorText.trim();if(!value.length)return
         if(inputMode==="search"){searchText=value;keyboardVisible=false;ghostBuster.forceClearNow("search");return}
-        if(inputMode==="rename"){
-            queueAction({id:uuid(),kind:"rename",session_key:selectedSession,title:value},"Renaming",null)
-            keyboardVisible=false;return
-        }
-        if(inputMode==="new"){
-            var key="paperchat:"+uuid();var agent=selectedAgent||(agents.length?agents[0].id:"main")
-            if(queueAction({id:uuid(),kind:"create",session_key:key,agent_id:agent,title:value},"Creating conversation",null)){
-                selectedSession=key;selectedTitle=value;selectedAgent=agent;conversationOpen=true;keyboardVisible=false;messageRevision="";endpoint.sendMessage(1,key)
+        if(inputMode==="rename") {
+            if(queueAction({id:uuid(),kind:"rename",session_key:selectedSession,title:value},"Renaming",null)){
+                inputMode="message";restoreDraft();keyboardVisible=false
             }
             return
         }
-        var messageId=uuid(),actionId=uuid()
-        draftText=editorText
-        queueAction({id:actionId,kind:"send",session_key:selectedSession,message_id:messageId,text:value},"Sending",null)
+        if(inputMode==="new") {
+            if(!selectedAgent.length){resultText="Choose an agent first.";resultError=true;return}
+            var key="paperchat:"+uuid()
+            if(queueAction({id:uuid(),kind:"create",session_key:key,agent_id:selectedAgent,title:value},"Creating conversation",null)){
+                selectedSession=key;selectedTitle=value;conversationOpen=true;keyboardVisible=false;inputMode="message"
+                restoreDraft();messageRevision="";endpoint.sendMessage(1,key)
+            }
+            return
+        }
+        rememberDraft();flushDraft()
+        if(queueAction({id:uuid(),kind:"send",session_key:selectedSession,message_id:uuid(),text:value},"Sending",null))scrollToBottom()
     }
     function filteredSessions() {
         var result=[],needle=searchText.toLowerCase()
@@ -151,7 +230,10 @@ Rectangle {
         return result
     }
     function activateConversationAction(label) {
-        var item=currentSession(),id=uuid();if(!item||pendingActionId.length)return
+        if(label==="MORE"){moreActions=!moreActions;return}
+        if(label==="WRITE"){openEditor("message",draftText);return}
+        if(label==="REFRESH"){ghostBuster.forceClearNow("manual");return}
+        var item=currentSession(),id=uuid();if(!item)return
         if(label==="PIN"||label==="UNPIN")queueAction({id:id,kind:"pin",session_key:selectedSession,value:label==="PIN"},label==="PIN"?"Pinning":"Unpinning",{kind:"pin",value:label!=="PIN"})
         else if(label==="RENAME")openEditor("rename",selectedTitle)
         else if(label==="ARCHIVE"||label==="RESTORE ARCHIVE")queueAction({id:id,kind:"archive",session_key:selectedSession,value:label==="ARCHIVE"},label==="ARCHIVE"?"Archiving":"Restoring",{kind:"archive",value:label!=="ARCHIVE"})
@@ -170,38 +252,59 @@ Rectangle {
         undoAction=null;queueAction(value,"Undoing",null)
     }
     function updatePending() {
-        if(!pendingActionId.length)return
-        var row=null
-        for(var i=0;i<actions.length;i++)if(actions[i].id===pendingActionId){row=actions[i];break}
-        if(!row)return
-        if(!pendingAccepted&&(row.status==="queued"||row.status==="processing"||row.status==="completed"||row.status==="failed")){
-            pendingAccepted=true
-            if(pendingKind==="send"){draftText="";editorText=""}
+        var copy=Object.assign({},pending), draftCopy=Object.assign({},drafts), dirty=false
+        for(var i=0;i<actions.length;i++) {
+            var row=actions[i],p=copy[row.id];if(!p)continue
+            if(!p.accepted&&["queued","processing","completed"].indexOf(row.status)>=0) {
+                p=Object.assign({},p,{accepted:true});copy[row.id]=p
+                var d=draftCopy[p.session_key]
+                if(p.kind==="send"&&d&&d.revision===p.draftRevision) {
+                    draftCopy[p.session_key]={text:"",cursor:0,revision:++draftClock}
+                    endpoint.sendMessage(4,JSON.stringify({session_key:p.session_key,draft:draftCopy[p.session_key]}))
+                    dirty=true
+                }
+            }
+            if(p.session_key===selectedSession||!conversationOpen) {
+                if(row.status==="queued")resultText=p.label+" · queued"
+                else if(row.status==="processing")resultText=p.label+" · working"
+                else if(row.status==="completed"){resultText=completionLabel(p.kind);resultError=false}
+                else if(row.status==="failed"){resultText=row.detail||"Action failed";resultError=true}
+            }
+            if(row.status==="completed"||row.status==="failed")delete copy[row.id]
         }
-        if(row.status==="queued")resultText=pendingLabel+" · queued"
-        else if(row.status==="processing")resultText=pendingLabel+" · working"
-        else if(row.status==="completed"){
-            resultText=completionLabel(pendingKind);resultError=false
-            if(pendingKind==="hide"){conversationOpen=false;listMode="removed";endpoint.sendMessage(1,"__list__")}
-            pendingActionId="";pendingKind="";pendingLabel="";pendingMessageId=""
-        } else if(row.status==="failed"){
-            resultText=row.detail&&row.detail.length?row.detail:"Action failed";resultError=true
-            pendingActionId="";pendingKind="";pendingLabel="";pendingMessageId="";undoAction=null
-        }
+        pending=copy
+        if(dirty){drafts=draftCopy;if(inputMode==="message")restoreDraft()}
     }
     function applySnapshot(text) {
         try {
-            var snapshot=JSON.parse(text);agents=snapshot.agents||[];sessions=snapshot.sessions||[];actions=snapshot.actions||[]
+            var snapshot=JSON.parse(text),anchor=followLatest?null:readingAnchor()
+            agents=snapshot.agents||[];sessions=snapshot.sessions||[];actions=snapshot.actions||[]
             var changed=false
-            if(snapshot.selected_session_key===selectedSession){
+            if(snapshot.selected_session_key===selectedSession) {
                 var nextMessages=visibleMessages(snapshot.messages||[]),nextRevision=revisionFor(nextMessages)
-                changed=nextRevision!==messageRevision;messages=nextMessages;messageRevision=nextRevision
+                changed=nextRevision!==messageRevision
+                if(changed){messages=nextMessages;messageRevision=nextRevision}
             }
             var item=currentSession();if(item){selectedTitle=item.title;selectedAgent=item.agent_id}
             statusText=snapshot.bridge&&snapshot.bridge.last_error?"Bridge issue":"Online"
             updatePending()
-            refreshWeight++;if(refreshWeight>=7){refreshWeight=0;ghostBuster.forceClearNow("chat cadence")}
-            if(conversationOpen&&changed)Qt.callLater(function(){messageList.positionViewAtEnd()})
+            if(conversationOpen&&changed) {
+                idleRefresh.restart()
+                if(followLatest)settleScroll()
+                else {
+                    messageList.forceLayout()
+                    if(anchor){
+                        var index=messages.findIndex(function(row){return row.id===anchor.id})
+                        if(index<0)index=Math.min(anchor.index,messages.length-1)
+                        if(index>=0){
+                            messageList.positionViewAtIndex(index,ListView.Beginning)
+                            var delegate=messageList.itemAtIndex(index)
+                            if(delegate)messageList.contentY=delegate.y-anchor.offset
+                        }
+                    }
+                    newReply=true
+                }
+            }
         }catch(e){statusText="Invalid relay response"}
     }
     function applyStatus(contents) {
@@ -212,22 +315,20 @@ Rectangle {
             }
         } else statusText=contents
     }
-    function appendEditor(value){if(editorText.length+value.length<=16384){editorText+=value;if(inputMode==="message")draftText=editorText}}
-    function backspaceEditor(){editorText=editorText.slice(0,-1);if(inputMode==="message")draftText=editorText}
+    function appendEditor(value){composer.insert(value)}
+    function backspaceEditor(){composer.key("backspace",false,false,false)}
 
-    Keys.onPressed: function(event) {
-        if(!keyboardVisible)return
-        if(event.key===Qt.Key_Backspace){backspaceEditor();event.accepted=true}
-        else if((event.key===Qt.Key_Return||event.key===Qt.Key_Enter)&&(event.modifiers&Qt.ControlModifier)){submitInput();event.accepted=true}
-        else if(event.key===Qt.Key_Return||event.key===Qt.Key_Enter){appendEditor("\n");event.accepted=true}
-        else if(event.key===Qt.Key_Escape){keyboardVisible=false;event.accepted=true}
-        else if(event.text&&event.text.length){appendEditor(event.text);event.accepted=true}
-    }
+    Timer{id:draftTimer;interval:300;onTriggered:root.flushDraft()}
+    Timer{id:idleRefresh;interval:1800;onTriggered:if(!keyboardVisible)ghostBuster.forceClearNow("chat changed")}
+    Component.onCompleted:endpoint.sendMessage(3,"drafts")
+    Component.onDestruction:flushDraft()
 
     AppLoad {
-        id:endpoint;applicationID:"chat"
+        id:endpoint;applicationID:root.diagnosticMode?"chat-diagnostic":"chat"
         onMessageReceived:(type,contents)=>{
-            if(type===101)root.applySnapshot(contents)
+            if(type===104)root.applyDrafts(contents)
+            else if(type===105){var remaining=Object.assign({},root.pending);delete remaining[contents];root.pending=remaining}
+            else if(type===101)root.applySnapshot(contents)
             else if(type===102)root.applyStatus(contents)
             else if(type===103){root.statusText=contents;root.resultText=contents;root.resultError=true}
         }
@@ -242,7 +343,7 @@ Rectangle {
         }
         Text{anchors.left:parent.left;anchors.leftMargin:conversationOpen?150*unit:28*unit;anchors.verticalCenter:parent.verticalCenter;width:parent.width-520*unit;text:conversationOpen?selectedTitle:"Chats";elide:Text.ElideRight;color:ink;font.family:"Noto Serif";font.pixelSize:30*unit;font.weight:Font.DemiBold}
         Text{anchors.right:exitButton.left;anchors.rightMargin:24*unit;anchors.verticalCenter:parent.verticalCenter;text:(currentSession()&&currentSession().run_status==="working")?"WORKING":statusText.toUpperCase();color:(statusText==="Online"&&(!currentSession()||currentSession().run_status!=="working"))?muted:accent;font.family:"Noto Mono";font.pixelSize:14*unit;font.bold:true}
-        Rectangle{id:exitButton;anchors.right:parent.right;anchors.rightMargin:18*unit;anchors.verticalCenter:parent.verticalCenter;width:92*unit;height:44*unit;color:exitTap.pressed?"#fff":ink;border.color:ink;border.width:2*unit;Text{anchors.centerIn:parent;text:"EXIT";color:parent.color===ink?"#fff":ink;font.family:"Noto Mono";font.pixelSize:14*unit;font.bold:true}MouseArea{id:exitTap;anchors.fill:parent;onClicked:endpoint.terminate()}}
+        Rectangle{id:exitButton;anchors.right:parent.right;anchors.rightMargin:18*unit;anchors.verticalCenter:parent.verticalCenter;width:92*unit;height:44*unit;color:exitTap.pressed?"#fff":ink;border.color:ink;border.width:2*unit;Text{anchors.centerIn:parent;text:"EXIT";color:parent.color===ink?"#fff":ink;font.family:"Noto Mono";font.pixelSize:14*unit;font.bold:true}MouseArea{id:exitTap;anchors.fill:parent;onClicked:{root.flushDraft();endpoint.terminate()}}}
     }
 
     Rectangle {
@@ -250,15 +351,15 @@ Rectangle {
         Row {
             anchors.centerIn:parent;spacing:10*unit
             Repeater {
-                model:conversationOpen?root.contextualActions():["RECENT","ARCHIVED","REMOVED","SEARCH","NEW"]
+                model:conversationOpen?(moreActions?root.contextualActions().concat(["MORE"]):(currentSession()&&currentSession().run_status==="working"?["WRITE","STOP","MORE","REFRESH"]:["WRITE","MORE","REFRESH"])):["RECENT","ARCHIVED","REMOVED","SEARCH","NEW"]
                 Rectangle {
                     required property string modelData
                     width:Math.max(145*unit,Math.min(235*unit,(actionBar.width-80*unit)/Math.max(5,parent.children.length)-10*unit));height:50*unit
                     color:buttonTap.pressed||(!conversationOpen&&((modelData==="RECENT"&&listMode==="inbox")||modelData.toLowerCase()===listMode))?ink:"#fff";border.color:ink;border.width:2*unit
-                    opacity:pendingActionId.length&&conversationOpen&&modelData!=="RENAME"?0.48:1
+                    opacity:1
                     Text{anchors.centerIn:parent;text:modelData;color:parent.color===ink?"#fff":ink;font.family:"Noto Mono";font.pixelSize:14*unit;font.bold:true}
                     MouseArea {
-                        id:buttonTap;anchors.fill:parent;enabled:!(pendingActionId.length&&conversationOpen)
+                        id:buttonTap;anchors.fill:parent
                         onClicked:{
                             if(conversationOpen)root.activateConversationAction(modelData)
                             else if(modelData==="SEARCH")root.openEditor("search",searchText)
@@ -289,7 +390,7 @@ Rectangle {
             Text{anchors.left:parent.left;anchors.leftMargin:34*unit;anchors.top:parent.top;anchors.topMargin:14*unit;width:parent.width-340*unit;text:(modelData.pinned?"●  ":"")+modelData.title;elide:Text.ElideRight;color:ink;font.family:"Noto Serif";font.pixelSize:25*unit;font.weight:modelData.unread?Font.Bold:Font.DemiBold}
             Text{anchors.left:parent.left;anchors.leftMargin:34*unit;anchors.top:parent.top;anchors.topMargin:54*unit;width:parent.width-340*unit;text:modelData.preview||"No messages yet";elide:Text.ElideRight;color:modelData.preview?ink:muted;font.family:"Noto Sans";font.pixelSize:18*unit}
             Text{anchors.left:parent.left;anchors.leftMargin:34*unit;anchors.bottom:parent.bottom;anchors.bottomMargin:14*unit;text:root.sessionMeta(modelData);color:modelData.run_status==="working"?accent:muted;font.family:"Noto Mono";font.pixelSize:14*unit}
-            Rectangle{visible:listMode!=="inbox";anchors.right:parent.right;anchors.rightMargin:24*unit;anchors.verticalCenter:parent.verticalCenter;width:150*unit;height:50*unit;color:restoreTap.pressed?ink:"#fff";border.color:ink;border.width:2*unit;Text{anchors.centerIn:parent;text:"RESTORE";color:parent.color===ink?"#fff":ink;font.family:"Noto Mono";font.pixelSize:14*unit;font.bold:true}MouseArea{id:restoreTap;anchors.fill:parent;onClicked:{selectedSession=modelData.session_key;selectedTitle=modelData.title;selectedAgent=modelData.agent_id;endpoint.sendMessage(1,selectedSession);if(listMode==="removed")root.queueAction({id:root.uuid(),kind:"restore",session_key:modelData.session_key,value:true},"Restoring",null);else root.queueAction({id:root.uuid(),kind:"archive",session_key:modelData.session_key,value:false},"Restoring",null)}}}
+            Rectangle{visible:listMode!=="inbox";anchors.right:parent.right;anchors.rightMargin:24*unit;anchors.verticalCenter:parent.verticalCenter;width:150*unit;height:50*unit;color:restoreTap.pressed?ink:"#fff";border.color:ink;border.width:2*unit;Text{anchors.centerIn:parent;text:"RESTORE";color:parent.color===ink?"#fff":ink;font.family:"Noto Mono";font.pixelSize:14*unit;font.bold:true}MouseArea{id:restoreTap;anchors.fill:parent;onClicked:{if(listMode==="removed")root.queueAction({id:root.uuid(),kind:"restore",session_key:modelData.session_key,value:true},"Restoring",null);else root.queueAction({id:root.uuid(),kind:"archive",session_key:modelData.session_key,value:false},"Restoring",null)}}}
             Text{visible:listMode==="inbox";anchors.right:parent.right;anchors.rightMargin:28*unit;anchors.verticalCenter:parent.verticalCenter;text:"›";color:ink;font.pixelSize:42*unit}
             MouseArea{anchors.left:parent.left;anchors.right:listMode==="inbox"?parent.right:parent.right;anchors.rightMargin:listMode==="inbox"?0:200*unit;anchors.top:parent.top;anchors.bottom:parent.bottom;onClicked:root.selectSession(modelData)}
         }
@@ -297,7 +398,13 @@ Rectangle {
     }
 
     ListView {
-        id:messageList;visible:conversationOpen
+        id:messageList;objectName:"messageList";visible:conversationOpen
+        onHeightChanged:root.settleScroll()
+        onWidthChanged:root.settleScroll()
+        onContentHeightChanged:root.settleScroll()
+        onMovementStarted:root.followLatest=false
+        onMovementEnded:{root.followLatest=atYEnd;if(atYEnd)root.newReply=false}
+        onContentYChanged:if(moving)root.followLatest=false
         anchors.top:resultStrip.visible?resultStrip.bottom:actionBar.bottom;anchors.bottom:editorPanel.top;anchors.left:parent.left;anchors.right:parent.right;anchors.margins:24*unit;clip:true;spacing:18*unit
         model:messages
         delegate:Item {
@@ -310,19 +417,71 @@ Rectangle {
     }
 
     Rectangle {
-        id:editorPanel;visible:conversationOpen||keyboardVisible;anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:keyboardVisible?chatKeyboard.top:parent.bottom;height:keyboardVisible?118*unit:88*unit;color:"#fff";border.color:line;border.width:1
-        Text{anchors.left:parent.left;anchors.leftMargin:24*unit;anchors.top:parent.top;anchors.topMargin:12*unit;text:inputMode==="message"?"MESSAGE":inputMode.toUpperCase();color:muted;font.family:"Noto Mono";font.pixelSize:13*unit;font.bold:true}
-        Text{anchors.left:parent.left;anchors.leftMargin:24*unit;anchors.right:writeButton.left;anchors.rightMargin:18*unit;anchors.bottom:parent.bottom;anchors.bottomMargin:14*unit;height:keyboardVisible?68*unit:48*unit;text:editorText.length?editorText:(inputMode==="message"?"Write a message…":"Type here…");color:editorText.length?ink:muted;wrapMode:Text.Wrap;elide:Text.ElideRight;font.family:"Noto Sans";font.pixelSize:21*unit;MouseArea{anchors.fill:parent;enabled:conversationOpen&&inputMode==="message";onClicked:root.openEditor("message",draftText)}}
-        Rectangle{id:writeButton;visible:!keyboardVisible;anchors.right:parent.right;anchors.rightMargin:24*unit;anchors.verticalCenter:parent.verticalCenter;width:150*unit;height:56*unit;color:writeTap.pressed?"#fff":ink;border.color:ink;border.width:2*unit;Text{anchors.centerIn:parent;text:"WRITE";color:parent.color===ink?"#fff":ink;font.family:"Noto Mono";font.pixelSize:15*unit;font.bold:true}MouseArea{id:writeTap;anchors.fill:parent;onClicked:root.openEditor("message",draftText)}}
+        objectName:"scrollToBottom"
+        visible:conversationOpen&&!messageList.atYEnd&&messageList.count>0
+        anchors.right:messageList.right;anchors.rightMargin:12*unit
+        anchors.bottom:messageList.bottom;anchors.bottomMargin:12*unit
+        width:164*unit;height:60*unit;color:ink;radius:6*unit
+        Text {anchors.centerIn:parent;text:"LATEST";color:"white";font.pixelSize:18*unit;font.bold:true}
+        MouseArea {anchors.fill:parent;onClicked:root.scrollToBottom()}
     }
-
+    Rectangle {
+        id:editorPanel;visible:conversationOpen||keyboardVisible
+        anchors.left:parent.left;anchors.right:parent.right
+        anchors.bottom:keyboardVisible?chatKeyboard.top:parent.bottom
+        height:(keyboardVisible?(inputMode==="new"?250:190):100)*unit
+        color:"#fff";border.color:line
+        Text {
+            anchors.left:parent.left;anchors.leftMargin:24*unit;anchors.top:parent.top;anchors.topMargin:12*unit
+            text:inputMode==="message"?"MESSAGE · CTRL+ENTER TO SEND":inputMode.toUpperCase()
+            color:muted;font.family:"Noto Mono";font.pixelSize:13*unit;font.bold:true
+        }
+        Row {
+            id:agentPicker;visible:inputMode==="new";anchors.left:parent.left;anchors.leftMargin:24*unit
+            anchors.top:parent.top;anchors.topMargin:40*unit;spacing:10*unit
+            Repeater {
+                model:root.agents
+                Rectangle {
+                    required property var modelData
+                    width:Math.min(230,Math.max(140,agentLabel.implicitWidth+28))*unit;height:48*unit
+                    color:selectedAgent===modelData.id?ink:"#fff";border.color:ink
+                    Text{id:agentLabel;anchors.centerIn:parent;text:modelData.name||modelData.id;color:parent.color===ink?"white":ink;font.pixelSize:18*unit}
+                    MouseArea{anchors.fill:parent;onClicked:root.selectedAgent=modelData.id}
+                }
+            }
+        }
+        TextComposer {
+            id:composer;objectName:"composer"
+            anchors.left:parent.left;anchors.leftMargin:24*unit;anchors.right:parent.right
+            anchors.rightMargin:keyboardVisible?24*unit:200*unit
+            anchors.top:parent.top;anchors.topMargin:(inputMode==="new"?100:40)*unit
+            anchors.bottom:parent.bottom;anchors.bottomMargin:14*unit
+            pixelSize:24*unit;ink:root.ink
+            placeholder:inputMode==="message"?"Write a message…":"Type here…"
+            onEdited:root.rememberDraft()
+            onCursorPositionChanged:root.rememberDraft()
+            onSubmitted:root.submitInput()
+            onDismissed:{root.flushDraft();keyboardVisible=false}
+        }
+        Rectangle {
+            visible:!keyboardVisible;anchors.right:parent.right;anchors.rightMargin:24*unit
+            anchors.verticalCenter:parent.verticalCenter;width:150*unit;height:56*unit;color:ink
+            Text{anchors.centerIn:parent;text:"WRITE";color:"white";font.pixelSize:18*unit}
+            MouseArea{anchors.fill:parent;onClicked:root.openEditor("message",draftText)}
+        }
+    }
     OnScreenKeyboard {
-        id:chatKeyboard;visible:keyboardVisible;anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom;height:470*unit;terminalMode:false;unitScale:root.unit;ink:root.ink;paper:"#fff";rule:root.line;soft:root.soft
-        onTextRequested:function(value){root.appendEditor(value)}
-        onKeyRequested:function(value){if(value==="backspace")root.backspaceEditor()}
+        id:chatKeyboard;visible:keyboardVisible
+        anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom
+        height:500*unit;terminalMode:false;unitScale:root.unit
+        ink:root.ink;paper:"#fff";rule:root.line;soft:root.soft
+        submitLabel:inputMode==="message"?"SEND":inputMode==="new"?"CREATE":inputMode.toUpperCase()
+        submitEnabled:inputMode==="search"||(!pendingActionId.length&&(inputMode!=="new"||selectedAgent.length>0))
+        onTextRequested:function(value){composer.insert(value)}
+        onKeyRequested:function(value,ctrl,alt,shift){composer.key(value,ctrl,alt,shift)}
+        onEditingRequested:function(action){composer.edit(action)}
         onSubmitRequested:root.submitInput()
-        onCancelRequested:{keyboardVisible=false;if(inputMode!=="message")editorText=draftText;inputMode="message"}
+        onCancelRequested:{root.flushDraft();keyboardVisible=false;inputMode="message";root.restoreDraft()}
     }
-
     Timer{interval:350;running:true;repeat:false;onTriggered:ghostBuster.forceClearNow("chat initial")}
 }

@@ -27,7 +27,7 @@ index 71dc048..ae95ef0 100644
          anchors.margins: 20
          z: 1600
 -        visible: fullscreen && !forceTopBarVisible
-+        visible: fullscreen && !forceTopBarVisible && appID !== "inkling"
++        visible: fullscreen && !forceTopBarVisible && ["inkling", "chat", "chat-diagnostic", "paperterm", "paper-arcade"].indexOf(appID) < 0
          text: "<Swipe>"
          onClicked: swipeFromTheTop()
      }

@@ -10,6 +10,7 @@ require_paperboard=true
 require_paperterm=true
 require_chat=true
 core_only=false
+check_network=false
 
 usage() {
   cat <<'EOF'
@@ -17,7 +18,7 @@ Verify that the Paper Pure UI is actively running through Xovi and AppLoad.
 
 Usage: verify-appload-runtime.sh [--host HOST] [--wait SECONDS]
                                   [--after-pid PID]
-                                  [--core-only]
+                                  [--core-only] [--network]
                                   [--allow-missing-app APP]
 
 The check is read-only. It waits for a UI restart to settle, then requires an
@@ -27,6 +28,10 @@ Paperboard, PaperTerm, and Chat manifests, and a read-only root filesystem.
 --core-only verifies Xovi, AppLoad, the message broker, xochitl, and the root
 mount without requiring this repository's optional applications. It is for
 the reviewed Vellum application installer and fresh base-stack diagnostics.
+
+Network health is separate: --network additionally checks the private SSH /
+Tailscale services. A network outage must not trigger an app rollback when the
+core tablet UI remains healthy. --core-only never checks networking.
 
 --after-pid requires xochitl to have a different process ID, proving that a
 scheduled UI restart actually completed. --allow-missing-app accepts
@@ -43,13 +48,15 @@ while (($#)); do
     --wait) (($# >= 2)) || die '--wait requires a value'; wait_seconds="$2"; shift 2 ;;
     --after-pid) (($# >= 2)) || die '--after-pid requires a value'; after_pid="$2"; shift 2 ;;
     --core-only) core_only=true; shift ;;
+    --network) check_network=true; shift ;;
     --allow-missing-app)
       (($# >= 2)) || die '--allow-missing-app requires a value'
       case "$2" in
         paperboard) require_paperboard=false ;;
         paperterm) require_paperterm=false ;;
         chat) require_chat=false ;;
-        *) die '--allow-missing-app must be paperboard, paperterm, or chat' ;;
+        inkling|paper-arcade|chat-diagnostic) : ;;
+        *) die 'unsupported application' ;;
       esac
       shift 2
       ;;
@@ -59,6 +66,7 @@ while (($#)); do
 done
 
 if $core_only; then
+  check_network=false
   require_paperboard=false
   require_paperterm=false
   require_chat=false
@@ -79,12 +87,13 @@ ssh_options=(
 deadline=$((SECONDS + wait_seconds))
 while :; do
   if ssh "${ssh_options[@]}" "$host" sh -s -- \
-    "$after_pid" "$require_paperboard" "$require_paperterm" "$require_chat" <<'REMOTE' >/dev/null 2>&1
+    "$after_pid" "$require_paperboard" "$require_paperterm" "$require_chat" "$check_network" <<'REMOTE' >/dev/null 2>&1
 set -eu
 after_pid=$1
 require_paperboard=$2
 require_paperterm=$3
 require_chat=$4
+check_network=$5
 test "$(hostname)" = imx93-tatsu
 test "$(uname -m)" = aarch64
 test "$(systemctl is-active xochitl.service)" = active
@@ -99,8 +108,15 @@ test "$require_paperboard" = false || test -s /home/root/xovi/exthome/appload/pa
 test "$require_paperterm" = false || test -s /home/root/xovi/exthome/appload/paperterm/manifest.json
 test "$require_chat" = false || test -s /home/root/xovi/exthome/appload/chat/manifest.json
 mount | grep -Eq '^/dev/mmcblk0p3 on / type ext4 \(ro[,)]'
+for app in inkling paper-arcade chat-diagnostic; do
+  if test -d "/home/root/xovi/exthome/appload/$app"; then
+    test -s "/home/root/xovi/exthome/appload/$app/manifest.json"
+    test -s "/home/root/xovi/exthome/appload/$app/resources.rcc"
+    test -x "/home/root/xovi/exthome/appload/$app/backend/entry"
+  fi
+done
 private_ssh=/home/root/.local/share/paperboard/tailscale
-if test -f "$private_ssh/private-ssh-enabled"; then
+if test "$check_network" = true && test -f "$private_ssh/private-ssh-enabled"; then
   test -x "$private_ssh/private-ssh-activate"
   test -x "$private_ssh/private-ssh-health"
   test -x /home/root/xovi/scripts/post-start/50-paperboard-private-ssh.sh

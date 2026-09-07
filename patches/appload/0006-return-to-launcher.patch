@@ -1,0 +1,9 @@
+diff --git a/resources/qml/appload.qml b/resources/qml/appload.qml
+--- a/resources/qml/appload.qml
++++ b/resources/qml/appload.qml
+@@ -106,1 +106,4 @@
+-            win.closed.connect(() => win.destroy());
++            win.closed.connect(() => {
++                _appLoadView.parent.visible = true;
++                win.destroy();
++            });

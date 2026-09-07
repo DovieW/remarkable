@@ -47,6 +47,7 @@ Rectangle {
     property int revision: 0
     property int lastSubmittedRevision: 0
     property int idleDelaySeconds: 5
+    property bool autoSendPaused: false
     property int partialChanges: 0
     property bool restored: false
     property bool shuttingDown: false
@@ -64,6 +65,7 @@ Rectangle {
             revision: revision,
             last_submitted_revision: lastSubmittedRevision,
             send_delay_seconds: idleDelaySeconds,
+            auto_send_paused: autoSendPaused,
             surface_width: drawingSurface.width,
             surface_height: drawingSurface.height
         }))
@@ -77,7 +79,7 @@ Rectangle {
     }
     function visualChanged() {
         partialChanges += 1
-        if (partialChanges >= 7) fullRefresh("inkling drawing cadence")
+        if (partialChanges >= 30) cleanupRefresh.restart()
     }
     function redraw() {
         pendingSegments = []
@@ -151,7 +153,7 @@ Rectangle {
     }
     function armIdle() {
         idleTimer.stop()
-        if (!shuttingDown && !statusModalVisible && !promptModalVisible && dirty && hasMarks() && !busy) idleTimer.start()
+        if (!autoSendPaused && !shuttingDown && !statusModalVisible && !promptModalVisible && dirty && hasMarks() && !busy) idleTimer.start()
     }
     function noteChanged() {
         revision += 1
@@ -171,6 +173,13 @@ Rectangle {
         endpoint.sendMessage(2, String(submittedRevision))
         fullRefresh("inkling submission")
     }
+    function undoStroke() {
+        if(currentStroke || (nativeInkSurface && nativeInkSurface.drawing) || !strokes.length)return
+        strokes=strokes.slice(0,-1);noteChanged();redraw();armIdle()
+    }
+    function toggleAutoSend() {
+        autoSendPaused=!autoSendPaused;persistState();armIdle()
+    }
     function clearPage() {
         strokes = []
         currentStroke = null
@@ -188,6 +197,7 @@ Rectangle {
             strokes = canvas.strokes || []
             activeTool = canvas.tool === "eraser" ? "eraser" : "pen"
             replyOnRight = !!canvas.reply_on_right
+            autoSendPaused = !!canvas.auto_send_paused
             dirty = !!canvas.dirty
             revision = Number(canvas.revision) || 0
             lastSubmittedRevision = Number(canvas.last_submitted_revision) || 0
@@ -304,6 +314,10 @@ Rectangle {
         }
     }
 
+    Timer { id: cleanupRefresh; interval: 1500; repeat: false; onTriggered: {
+        if(currentStroke || (nativeInkSurface && nativeInkSurface.drawing)){restart();return}
+        root.fullRefresh("inkling drawing cadence")
+    } }
     Timer { id: idleTimer; interval: root.idleDelaySeconds * 1000; repeat: false; onTriggered: root.submitIfIdle() }
     Timer { id: persistTimer; interval: 80; repeat: false; onTriggered: root.persistState() }
 
@@ -377,10 +391,10 @@ Rectangle {
         Row {
             anchors.centerIn: parent; spacing: 10 * unit
             Repeater {
-                model: ["PEN", "ERASER", "CLEAR", "SIDEBAR", "STATUS"]
+                model: ["PEN", "ERASER", "UNDO", "CLEAR", "SIDEBAR", root.autoSendPaused?"AUTO OFF":"AUTO ON", "SEND NOW", "STATUS"]
                 Rectangle {
                     required property string modelData
-                    width: modelData === "SIDEBAR" ? 118 * unit : 104 * unit
+                    width: 96 * unit
                     height: 44 * unit
                     color: ((modelData === "PEN" && activeTool === "pen") || (modelData === "ERASER" && activeTool === "eraser") || toolTap.pressed) ? ink : paper
                     border.color: ink; border.width: 2 * unit
@@ -390,6 +404,9 @@ Rectangle {
                         onClicked: {
                             if (modelData === "PEN") activeTool = "pen"
                             else if (modelData === "ERASER") activeTool = "eraser"
+                            else if (modelData === "UNDO") root.undoStroke()
+                            else if (modelData.indexOf("AUTO ")===0) root.toggleAutoSend()
+                            else if (modelData === "SEND NOW") {idleTimer.stop();root.submitIfIdle()}
                             else if (modelData === "CLEAR") root.clearPage()
                             else if (modelData === "SIDEBAR") { replyOnRight = !replyOnRight; Qt.callLater(root.redraw) }
                             else root.openStatus()
@@ -403,7 +420,7 @@ Rectangle {
         Text {
             anchors.right: exitButton.left; anchors.rightMargin: 18 * unit
             anchors.verticalCenter: parent.verticalCenter
-            text: busy ? "THINKING" : statusText.toUpperCase()
+            text: busy ? "THINKING" : (autoSendPaused ? "PAUSED" : "")
             color: statusError ? accent : muted
             font.family: "Noto Mono"; font.pixelSize: 12 * unit; font.bold: true
         }

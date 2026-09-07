@@ -773,11 +773,13 @@ export class Store {
       ...(row.asset_id ? { asset_url: `/v2/device/${deviceId}/assets/${row.asset_id}` } : {}), run_id: row.run_id, created_at: row.created_at,
     })) : [];
     const bridge = this.db.prepare("SELECT last_seen_at,last_error FROM chat_bridge_state WHERE device_id=?").get(deviceId) as Record<string, unknown> | undefined;
-    const actions = selected ? (this.db.prepare("SELECT id,kind,status,attempts,detail,payload_enc,updated_at FROM chat_actions WHERE device_id=? ORDER BY updated_at DESC LIMIT 100").all(deviceId) as Array<Record<string, unknown>>)
-      .flatMap((row) => {
+    // Acknowledgements belong to actions, not the foreground conversation.
+    // Otherwise switching chats can strand the sender's pending state/draft.
+    const actions = (this.db.prepare("SELECT id,kind,status,attempts,detail,payload_enc,updated_at FROM chat_actions WHERE device_id=? ORDER BY updated_at DESC LIMIT 100").all(deviceId) as Array<Record<string, unknown>>)
+      .map((row) => {
         const action = JSON.parse(decryptSecret(String(row.payload_enc), this.masterKey)) as ChatAction;
-        return action.session_key === selected ? [{ id: row.id, kind: row.kind, status: row.status, attempts: row.attempts, detail: row.detail, updated_at: row.updated_at, ...(action.kind === "send" || action.kind === "retry" ? { message_id: action.message_id } : {}) }] : [];
-      }).slice(0, 25) : [];
+        return { id: row.id, session_key: action.session_key, kind: row.kind, status: row.status, attempts: row.attempts, detail: row.detail, updated_at: row.updated_at, ...(action.kind === "send" || action.kind === "retry" ? { message_id: action.message_id } : {}) };
+      });
     return { cursor: this.chatCursor(deviceId), agents, sessions, selected_session_key: selected || null, messages, actions, bridge: bridge ?? null };
   }
 

@@ -85,9 +85,12 @@ if $generate_key; then
   esac
 fi
 
-ssh_options=(-o BatchMode=yes -o ConnectTimeout=10)
+[[ "$host" == remarkable-usb ]] || die "Profile changes require physical USB"
+ssh_options=(-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no)
 identity="$(ssh "${ssh_options[@]}" "$host" 'printf "%s|%s" "$(hostname)" "$(uname -m)"')"
 [[ "$identity" == "imx93-tatsu|aarch64" ]] || die "target is not a Paper Pure"
+ssh "${ssh_options[@]}" "$host" 'grep -qx '\''IMG_VERSION="3.27.3.0"'\'' /etc/os-release' || die "unreviewed OS"
+"$REPOSITORY_ROOT/scripts/verify-appload-runtime.sh" --host "$host"
 
 if $dry_run; then
   printf 'PaperTerm profile validation passed; no tablet files were changed.\n'
@@ -97,10 +100,13 @@ if $dry_run; then
 fi
 
 remote_stage="/home/root/.paperterm-config.$$"
+"$REPOSITORY_ROOT/scripts/backup.sh" --host "$host" --include-app-state
 remote_host_key_stage="/home/root/.paperterm-host-key.$$"
 scp "${ssh_options[@]}" "$config_file" "$host:$remote_stage"
+"$REPOSITORY_ROOT/scripts/verify-appload-runtime.sh" --host "$host"
 if [[ -n "$known_host_name" ]]; then
   scp "${ssh_options[@]}" "$known_host_public_key" "$host:$remote_host_key_stage"
+  "$REPOSITORY_ROOT/scripts/verify-appload-runtime.sh" --host "$host"
 fi
 ssh "${ssh_options[@]}" "$host" sh -s -- "$remote_stage" "$generate_key" "$known_host_name" "$remote_host_key_stage" <<'REMOTE'
 set -eu
@@ -142,6 +148,8 @@ if test "$generate_key" = true; then
   chmod 600 /home/root/.ssh/paperterm_ed25519
 fi
 REMOTE
+
+"$REPOSITORY_ROOT/scripts/verify-appload-runtime.sh" --host "$host"
 
 if $generate_key; then
   umask 077
