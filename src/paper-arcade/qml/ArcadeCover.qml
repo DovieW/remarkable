@@ -6,6 +6,7 @@ import QtQuick 2.15
 Canvas {
     id:cover
     property string gameId:""
+    TechOriginsArt {anchors.fill:parent;visible:cover.gameId==="tech-origins";kind:"origins"}
     onGameIdChanged:requestPaint()
     onWidthChanged:requestPaint()
     onHeightChanged:requestPaint()
@@ -144,6 +145,13 @@ Canvas {
                 c.restore()
             }
             star(96,35,9);star(276,219,8)
+        } else if(gameId==="inkling"){
+            disc(180,130,97,wash)
+            box(87,33,161,192,8,paper,ink)
+            c.beginPath();c.moveTo(108,160);c.bezierCurveTo(130,107,154,207,177,146);c.bezierCurveTo(194,106,209,171,227,120);c.stroke()
+            path([[171,111],[244,32],[263,49],[190,128],[167,136]],paper,true)
+            path([[167,136],[174,115],[188,129]],ink,true)
+            line(235,42,253,59);star(65,80,11);star(281,187,9)
         } else if(gameId==="yahtzee"){
             disc(180,133,97,wash)
             die(86,124,82,-.18,5);die(186,119,83,.17,3);die(162,34,66,.13,1)

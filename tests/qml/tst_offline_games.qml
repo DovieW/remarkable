@@ -22,7 +22,7 @@ Rectangle {
         function test_nine_title_only_tiles(){
             for(var o=0;o<2;o++){
                 arcade.width=o?1404:1872;arcade.height=o?1872:1404
-                for(var i=0;i<arcade.catalog.length;i++){arcade.page="home";wait(20);var choice=arcade.catalog[i],tile=button("arcadeTile-"+choice.id);fits(tile);mouseClick(tile);compare(arcade.page,choice.id);compare(arcade.pageTitle(),choice.name.toUpperCase())}
+                for(var i=0;i<9;i++){arcade.page="home";wait(20);var choice=arcade.catalog[i],tile=button("arcadeTile-"+choice.id);fits(tile);mouseClick(tile);compare(arcade.page,choice.id);compare(arcade.pageTitle(),choice.name.toUpperCase())}
             }
         }
         function test_help_setup_cancel_are_read_only(){

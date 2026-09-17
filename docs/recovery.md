@@ -34,6 +34,32 @@ printf '%s  %s\n' \
 Check the official download page for a newer version and checksum before an
 actual recovery. Do not trust this recorded checksum for a different binary.
 
+## Existing-slot rollback (verified September 17, 2026)
+
+An owner-requested rollback from Paper Pure OS 3.28.0.172 to the retained
+3.27.3.0 slot succeeded without reflashing or replacing user data. The old slot
+retained the enabled guarded Xovi startup service; after reboot the service
+restored AppLoad and the independent USB runtime invariant passed.
+
+This is not a generic downgrade recipe. Before switching, verify exact device
+identity, current/inactive/next-boot targets with the stock `rootdev` helper,
+the absence of an update in progress or writers to the inactive slot, and a
+fresh checksum-verified document/application backup. Run `e2fsck -fn` against
+only the confirmed inactive, unmounted slot, then inspect its OS version and
+required files through a temporary `ro,noload` mount. Never repair or write to
+that filesystem as part of inspection. Both slots must hold compatible
+firmware for the observed hardware and encryption/bootloader generation.
+
+Only after those checks and explicit owner authorization, the stock
+`rootdev --switch` selected the verified old slot. Its `--next-boot` result was
+checked before reboot, followed by fresh OS and runtime checks over USB. The
+newer slot was retained as a return path. An unlock may require the owner.
+
+Newer notebook formats may not be readable by older firmware; preserving the
+files does not prove downgrade compatibility. Do not erase or restore user
+data automatically. See the [community downgrade FAQ](https://remarkable.guide/faqs.html)
+and the [Paper Pure-aware partition implementation](https://github.com/rmitchellscott/remarkable-go/blob/main/partition/partition.go).
+
 ## Restore versus reset
 
 The official tool exposes two destructive repair operations:

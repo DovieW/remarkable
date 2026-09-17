@@ -6,13 +6,27 @@ Item {
     property var catalog:[]
     property real unit:1
     property bool writable:true
+    property bool inklingAvailable:true
+    property var recentlyOpened:[]
+    property int pageIndex:0
+    readonly property int pageCount:Math.max(1,Math.ceil(catalog.length/9))
+    readonly property var orderedCatalog:{
+        var result=[],used={}
+        for(var r=0;r<recentlyOpened.length;r++)for(var c=0;c<catalog.length;c++)
+            if(catalog[c].id===recentlyOpened[r]&&!used[catalog[c].id]){result.push(catalog[c]);used[catalog[c].id]=true}
+        for(var i=0;i<catalog.length;i++)if(!used[catalog[i].id])result.push(catalog[i])
+        return result
+    }
+    onPageCountChanged:pageIndex=Math.min(pageIndex,pageCount-1)
+    onVisibleChanged:if(visible)pageIndex=0
     signal chosen(string gameId)
     Grid {
         id:grid;objectName:"arcadeHomeGrid"
         anchors.fill:parent;anchors.margins:18*shelf.unit
+        anchors.bottomMargin:(shelf.pageCount>1?90:18)*shelf.unit
         columns:3;spacing:28*shelf.unit
         Repeater {
-            model:shelf.catalog
+            model:shelf.orderedCatalog.slice(shelf.pageIndex*9,(shelf.pageIndex+1)*9)
             Item {
                 id:tile
                 required property var modelData
@@ -52,10 +66,18 @@ Item {
                     }
                 }
                 MouseArea {
-                    id:gameTap;anchors.fill:parent;enabled:shelf.writable
+                    id:gameTap;anchors.fill:parent;enabled:shelf.writable&&(tile.modelData.id!=="inkling"||shelf.inklingAvailable)
                     onClicked:shelf.chosen(tile.modelData.id)
                 }
             }
         }
+    }
+    Row {
+        visible:shelf.pageCount>1
+        anchors.bottom:parent.bottom;anchors.bottomMargin:10*shelf.unit;anchors.horizontalCenter:parent.horizontalCenter
+        spacing:24*shelf.unit
+        ArcadeButton {objectName:"arcadePreviousPage";text:"PREVIOUS";unit:shelf.unit;width:170*shelf.unit;height:56*shelf.unit;enabled:shelf.pageIndex>0;onClicked:shelf.pageIndex--}
+        Text {objectName:"arcadePageIndicator";text:(shelf.pageIndex+1)+" / "+shelf.pageCount;height:56*shelf.unit;verticalAlignment:Text.AlignVCenter;font.family:"Noto Sans";font.pixelSize:24*shelf.unit;color:"#45483b"}
+        ArcadeButton {objectName:"arcadeNextPage";text:"NEXT";unit:shelf.unit;width:170*shelf.unit;height:56*shelf.unit;enabled:shelf.pageIndex+1<shelf.pageCount;onClicked:shelf.pageIndex++}
     }
 }

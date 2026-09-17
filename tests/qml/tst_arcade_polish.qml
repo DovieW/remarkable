@@ -56,14 +56,16 @@ Rectangle {
             v().activeSlot=0;v().choose("Fire");verify(!item("alchemyDiscover").visible)
         }
         function test_collection_scroll_search_favorites_and_recipes(){
+            v().sortOrder="recent"
             var game=copy(v().game)
             for(var i=0;i<160;i++)game.elements.push("Element "+String(i).padStart(3,"0"))
             game.elements.push("An Extremely Long Discovery Name")
             game.history=[{a:"Air",b:"Air",result:"Element 001",source:"AI"}];change(game)
             var grid=item("alchemyCollection");grid.contentY=630;wait(20);var before=grid.contentY
             game.favorites=["Element 001"];change(game);compare(grid.contentY,before)
-            mouseClick(item("filter-favorites"));compare(v().names.length,1)
-            mouseClick(item("filter-all"));wait(40);compare(grid.contentY,before)
+            mouseClick(item("alchemyOriginFilter"));mouseClick(item("filter-favorites"));compare(v().names.length,1)
+            mouseClick(item("filter-favorites"));wait(40);compare(grid.contentY,before)
+            mouseClick(item("closeSheet",item("alchemySheet")))
             v().openSearch();item("alchemySearch").text="long discovery";wait(40);compare(v().names.length,1)
             mouseClick(item("clearAlchemySearch"));wait(40);compare(v().filter,"");compare(v().names.length,165)
             v().searchOpen=false;mouseClick(item("alchemyRecipes"));verify(item("alchemySheet").visible)
@@ -82,6 +84,54 @@ Rectangle {
             compare(v().editorText,"A newly edited draft")
             v().editorText="Flush before exit";arcade.unloading();compare(ops("outwit_draft").slice(-1)[0][0].text,"Flush before exit")
             compare(ops("outwit_turn").length,0)
+        }
+        function test_alchemy_origin_sort_details_and_goals(){
+            var game=copy(v().game)
+            game.elements.push("Echo","DNA");game.favorites=["Air","DNA"]
+            game.recent=game.elements.slice().reverse()
+            game.details.Echo={origin:"AI",icon:"music",description:"A reflected sound."}
+            game.details.DNA={origin:"AI",icon:"dna",description:"Genetic instructions."};change(game)
+            compare(v().sortOrder,"default")
+            var recent=game.elements.slice().reverse()
+            compare(JSON.stringify(v().names),JSON.stringify(["DNA","Air"].concat(recent.filter(function(n){return n!=="DNA"&&n!=="Air"}))))
+            verify(!item("filter-favorites").visible)
+            mouseClick(item("alchemyOriginFilter"));mouseClick(item("origin-AI"));compare(v().names.length,2)
+            mouseClick(item("filter-favorites"));compare(v().names.length,1);compare(v().names[0],"DNA")
+            mouseClick(item("closeSheet",item("alchemySheet")));compare(item("alchemyOriginFilter").text,"AI FAVORITES")
+            mouseClick(item("alchemyOriginFilter"));mouseClick(item("filter-favorites"))
+            mouseClick(item("closeSheet",item("alchemySheet")))
+            mouseClick(item("alchemySort"));verify(item("sort-default").primary)
+            mouseClick(item("sort-name"));compare(v().names.join(","),"DNA,Echo");compare(v().panel,"")
+            mouseClick(item("alchemySort"));mouseClick(item("sort-recent"));compare(v().names[0],"DNA")
+            mouseClick(item("alchemyOriginFilter"));mouseClick(item("origin-builtin"));compare(v().names.length,4)
+            mouseClick(item("origin-all"));mouseClick(item("closeSheet",item("alchemySheet")))
+            compare(JSON.stringify(v().names),JSON.stringify(recent))
+            mouseClick(item("alchemySort"));mouseClick(item("sort-name"))
+            compare(JSON.stringify(v().names),JSON.stringify(game.elements.slice().sort(function(a,b){return a.localeCompare(b)})))
+            mouseClick(item("alchemySort"));mouseClick(item("sort-default"));compare(v().names.slice(0,2).join(","),"DNA,Air")
+            game=copy(game);game.favorites=["Echo"];change(game);compare(v().names.slice(0,2).join(","),"Echo,DNA")
+            game=copy(game);game.recent=["Air","DNA","Echo","Water","Fire","Earth"];change(game)
+            compare(v().names.slice(0,3).join(","),"Echo,Air,DNA")
+            mouseClick(item("alchemySort"));mouseClick(item("sort-recent"));compare(v().names.slice(0,3).join(","),"Air,DNA,Echo")
+            mouseClick(item("alchemySort"));mouseClick(item("sort-name"));compare(v().names[0],"Air")
+            v().inspected="DNA";v().openPanel("element");compare(item("elementDescription").text,"Genetic instructions.")
+            mouseClick(item("alchemyGoals"));verify(item("alchemyGoalList").visible);verify((v().game.goals||[]).length>=35)
+            compare(ops("mix").length,0);compare(ops("alchemy_ai").length,0)
+        }
+        function test_alchemy_settings_prompt_and_header_fit(){
+            for(var orientation=0;orientation<2;orientation++){
+                arcade.width=orientation?1404:1872;arcade.height=orientation?1872:1404;wait(30)
+                var recipes=item("alchemyRecipes"),ai=item("arcadeAiSettings"),help=item("alchemyHelp")
+                verify(recipes.mapToItem(arcade,0,0).x>470*arcade.unit)
+                verify(help.mapToItem(arcade,0,0).x+help.width<ai.mapToItem(arcade,0,0).x)
+                mouseClick(ai);wait(30);verify(item("reasoning-high").primary);verify(item("autoAiOff").primary)
+                mouseClick(item("showAlchemyPrompt"));verify(item("alchemyPromptSheet").visible)
+                compare(item("alchemyPromptText").text.indexOf(arcade.state.alchemyPrompt),0)
+                grabImage(arcade).save("build/arcade-qa/alchemy-prompt-"+orientation+".png")
+                item("arcadeSettings").promptOpen=false;wait(20)
+                grabImage(arcade).save("build/arcade-qa/alchemy-settings-"+orientation+".png")
+                arcade.settingsOpen=false
+            }
         }
         function test_drafts_survive_errors_cancel_and_newer_edits(){
             select("outwit");v().editorText="Inspect voucher";v().submit();v().submit()
@@ -133,8 +183,8 @@ Rectangle {
                 game.elements=game.elements.concat(extras);game.last_mix={a:"Fire",b:"Water",result:"Steam",source:"authored",new:true,status:"result"}
                 game.history=[{a:"Fire",b:"Water",result:"Steam",source:"authored"}];change(game)
                 v().first="Fire";v().second="Water"
-                for(var variant=0;variant<4;variant++){
-                    v().panel=variant===1?"recipes":variant===2?"help":"";v().searchOpen=variant===3;wait(70)
+                for(var variant=0;variant<6;variant++){
+                    v().panel=variant===1?"recipes":variant===2?"help":variant===4?"filter":variant===5?"sort":"";v().searchOpen=variant===3;wait(70)
                     var grid=item("alchemyCollection");if(!v().panel)verify(grid.height>240*arcade.unit)
                     grabImage(arcade).save("build/arcade-qa/alchemy-polish-"+orientation+"-"+variant+".png")
                 }

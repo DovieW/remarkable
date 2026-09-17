@@ -19,6 +19,8 @@ mapfile -t environments < <(find "$sdk_root" -maxdepth 1 -type f -name 'environm
 source "${environments[0]}"
 export LANG=C.utf8 LC_ALL=C.utf8
 mkdir -p "$output/backend"
+node "$ROOT/scripts/build-tech-origins.mjs"
+"$OECORE_NATIVE_SYSROOT/usr/libexec/rcc" -name tech_origins "$ROOT/src/paper-arcade/content/tech-origins.qrc" -o "$output/tech-origins-resource.cpp"
 (cd "$ROOT/src/paper-arcade" && "$OECORE_NATIVE_SYSROOT/usr/libexec/rcc" --binary --format-version 1 -o "$output/resources.rcc" application.qrc)
 read -r -a compiler <<<"$CXX"
 read -r -a qt_flags <<<"$(pkg-config --cflags Qt6Core)"
@@ -27,6 +29,7 @@ read -r -a qt_libs <<<"$(pkg-config --libs Qt6Core)"
   "$ROOT/src/paper-arcade/backend/main.cpp" "$ROOT/src/paper-arcade/backend/ArcadeEngine.cpp" \
   "$ROOT/src/paper-arcade/backend/Konquest.cpp" "$ROOT/src/paper-arcade/backend/AiClient.cpp" \
   "$ROOT/src/paper-arcade/backend/OutwitStories.cpp" \
+  "$ROOT/src/paper-arcade/backend/TechOrigins.cpp" "$output/tech-origins-resource.cpp" \
   "$ROOT/src/paper-arcade/backend/Hollowkeep.cpp" "$ROOT/src/paper-arcade/backend/Ironbound.cpp" "$ROOT/src/paper-arcade/backend/Hearthlands.cpp" \
   "$ROOT/src/paper-arcade/backend/Solitaire.cpp" "$ROOT/src/paper-arcade/backend/Mahjong.cpp" "$ROOT/src/paper-arcade/backend/Yahtzee.cpp" \
   "${qt_libs[@]}" -lcurl -lpthread -o "$output/backend/entry"

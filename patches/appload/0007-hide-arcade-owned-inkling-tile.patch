@@ -1,0 +1,22 @@
+diff --git a/resources/qml/appload.qml b/resources/qml/appload.qml
+--- a/resources/qml/appload.qml
++++ b/resources/qml/appload.qml
+@@ -34,1 +34,15 @@
++    // Filter only the shelf, never the library used by launchApplication.
++    // Keep standalone Inkling accessible when Arcade is absent or disabled.
++    function shelfApplications(applications) {
++        var hasArcade = false;
++        for (var i = 0; i < applications.length; ++i) {
++            if (applications[i].id === "paper-arcade") hasArcade = true;
++        }
++        var visible = [];
++        for (var j = 0; j < applications.length; ++j) {
++            if (!hasArcade || applications[j].id !== "inkling") visible.push(applications[j]);
++        }
++        return visible;
++    }
++
+     function snapshotApplication(modelData) {
+@@ -237,1 +251,1 @@
+-            model: library.applications
++            model: shelfApplications(library.applications)

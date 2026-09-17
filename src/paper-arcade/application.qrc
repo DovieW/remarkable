@@ -1,5 +1,8 @@
 <RCC><qresource prefix="/">
 <file>qml/Main.qml</file><file>qml/ArcadeButton.qml</file>
+<file>qml/ArcadeAiSettings.qml</file>
+<file>qml/TechOriginsView.qml</file><file>qml/TechOriginsArt.qml</file><file>qml/TechOriginsData.js</file>
+<file alias="qml/tech-origins/catalog.json">../../build/tech-origins/catalog.json</file>
 <file>qml/ArcadeHome.qml</file><file>qml/ArcadeCover.qml</file>
 <file>qml/FavoriteStar.qml</file>
 <file>qml/ElementIcon.qml</file><file>qml/SceneArt.qml</file><file>qml/ArcadeSheet.qml</file>

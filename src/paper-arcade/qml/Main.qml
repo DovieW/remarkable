@@ -9,11 +9,31 @@ Rectangle {
     property string page:"home"
     property string confirmAction:""
     property bool settingsOpen:false
+    property string pendingInkling:""
+    property int openSequence:0
     readonly property var catalog:[
         {id:"conquest",name:"Space Conquest"},{id:"alchemy",name:"Paper Alchemy"},{id:"outwit",name:"Outwit"},
         {id:"hollowkeep",name:"Hollowkeep"},{id:"ironbound",name:"Ironbound"},{id:"hearthlands",name:"Hearthlands"},
-        {id:"solitaire",name:"Solitaire"},{id:"mahjong",name:"Mahjong Solitaire"},{id:"yahtzee",name:"Yahtzee"}
+        {id:"solitaire",name:"Solitaire"},{id:"mahjong",name:"Mahjong Solitaire"},{id:"yahtzee",name:"Yahtzee"},
+        {id:"inkling",name:"Inkling"},{id:"tech-origins",name:"Tech Origins"}
     ]
+    function chooseApp(gameId){
+        if(pendingInkling||state.writable===false)return
+        var requestId="open-"+(++openSequence)
+        if(gameId==="inkling")pendingInkling=requestId
+        else {page=gameId;refresh()}
+        send({op:"open_app",app:gameId,id:requestId})
+    }
+    onStateChanged:{
+        var receipt=state.receipt||{}
+        if(pendingInkling&&receipt.id===pendingInkling){
+            pendingInkling=""
+            if(receipt.status==="done"){
+                outwit.flushDraft()
+                AppLoadLauncher.launchApplication("inkling",[],{},false)
+            }
+        }
+    }
     function pageTitle(){for(var i=0;i<catalog.length;i++)if(catalog[i].id===page)return catalog[i].name.toUpperCase();return "PAPER ARCADE"}
     readonly property real unit:Math.max(0.6,Math.min(width/1872,height/1404))
     signal close
@@ -41,6 +61,10 @@ Rectangle {
         }
         Row {
             anchors.right:parent.right;anchors.rightMargin:(root.page==="home"?48:20)*root.unit;anchors.verticalCenter:parent.verticalCenter;spacing:12*root.unit
+            ArcadeButton {objectName:"alchemyRecipes";visible:root.page==="alchemy";text:"RECIPES";width:140*root.unit;unit:root.unit;onClicked:alchemy.openPanel("recipes")}
+            ArcadeButton {objectName:"alchemyGoals";visible:root.page==="alchemy";text:"GOALS";width:115*root.unit;unit:root.unit;onClicked:alchemy.openPanel("goals")}
+            ArcadeButton {objectName:"alchemyHelp";visible:root.page==="alchemy";text:"HOW TO PLAY";width:190*root.unit;unit:root.unit;onClicked:alchemy.openPanel("help")}
+            Rectangle {visible:root.page==="alchemy";width:1*root.unit;height:40*root.unit;color:"#aaa99e";anchors.verticalCenter:parent.verticalCenter}
             ArcadeButton {objectName:"arcadeAiSettings";visible:root.page==="alchemy"||root.page==="outwit";text:"AI SETTINGS";width:170*root.unit;unit:root.unit;onClicked:root.settingsOpen=true}
             ArcadeButton {visible:root.page!=="home";text:"REFRESH";width:135*root.unit;unit:root.unit;onClicked:root.refresh()}
             ArcadeButton {text:"EXIT";width:100*root.unit;unit:root.unit;primary:true;onClicked:root.unloading()}
@@ -58,14 +82,17 @@ Rectangle {
     Item {
         anchors.top:status.bottom;anchors.bottom:parent.bottom;anchors.left:parent.left;anchors.right:parent.right;anchors.margins:30*root.unit
         ArcadeHome {
+            objectName:"arcadeHome"
             visible:root.page==="home";anchors.fill:parent;catalog:root.catalog;unit:root.unit
-            writable:root.state.writable!==false
-            onChosen:function(gameId){root.page=gameId;root.refresh()}
+            recentlyOpened:root.state.recentlyOpened||[]
+            inklingAvailable:root.state.inklingAvailable!==false
+            writable:root.state.writable!==false&&!root.pendingInkling
+            onChosen:function(gameId){root.chooseApp(gameId)}
         }
         ConquestView {anchors.fill:parent;visible:root.page==="conquest";game:root.state.conquest||({});unit:root.unit;enabled:!root.state.busy&&root.state.writable!==false;onCommand:function(value){root.send(value)}}
-        AlchemyView {anchors.fill:parent;visible:root.page==="alchemy";game:root.state.alchemy||({});receipt:root.state.receipt||({});unit:root.unit;busy:!!root.state.busy;enabled:root.state.writable!==false;onCommand:function(value){root.send(value)}}
+        AlchemyView {id:alchemy;anchors.fill:parent;visible:root.page==="alchemy";game:root.state.alchemy||({});autoAi:!!(root.state.settings||{}).alchemyAutoAi;receipt:root.state.receipt||({});unit:root.unit;busy:!!root.state.busy;enabled:root.state.writable!==false;onCommand:function(value){root.send(value)}}
         OutwitView {id:outwit;anchors.fill:parent;visible:root.page==="outwit";game:root.state.outwit||({});scenarios:root.state.scenarios||({});savedDrafts:root.state.drafts||({});receipt:root.state.receipt||({});unit:root.unit;busy:!!root.state.busy;enabled:root.state.writable!==false;onCommand:function(value){root.send(value)}}
-        Loader {anchors.fill:parent;active:["hollowkeep","ironbound","hearthlands","solitaire","mahjong","yahtzee"].indexOf(root.page)>=0;sourceComponent:root.page==="hollowkeep"?hollowComponent:root.page==="ironbound"?ironComponent:root.page==="hearthlands"?hearthComponent:root.page==="solitaire"?solitaireComponent:root.page==="mahjong"?mahjongComponent:yahtzeeComponent;enabled:root.state.writable!==false}
+        Loader {anchors.fill:parent;active:["hollowkeep","ironbound","hearthlands","solitaire","mahjong","yahtzee","tech-origins"].indexOf(root.page)>=0;sourceComponent:root.page==="hollowkeep"?hollowComponent:root.page==="ironbound"?ironComponent:root.page==="hearthlands"?hearthComponent:root.page==="solitaire"?solitaireComponent:root.page==="mahjong"?mahjongComponent:root.page==="tech-origins"?originsComponent:yahtzeeComponent;enabled:root.state.writable!==false}
     }
     Component {id:hollowComponent;HollowkeepView {game:(root.state.gameData||{}).hollowkeep||({});receipt:root.state.receipt||({});unit:root.unit;busy:!!root.state.busy;onCommand:function(value){root.send(value)}}}
     Component {id:ironComponent;IronboundView {game:(root.state.gameData||{}).ironbound||({});receipt:root.state.receipt||({});unit:root.unit;busy:!!root.state.busy;onCommand:function(value){root.send(value)}}}
@@ -73,24 +100,6 @@ Rectangle {
     Component {id:solitaireComponent;SolitaireView {game:(root.state.gameData||{}).solitaire||({});receipt:root.state.receipt||({});unit:root.unit;busy:!!root.state.busy;onCommand:function(value){root.send(value)}}}
     Component {id:mahjongComponent;MahjongView {game:(root.state.gameData||{}).mahjong||({});receipt:root.state.receipt||({});unit:root.unit;busy:!!root.state.busy;onCommand:function(value){root.send(value)}}}
     Component {id:yahtzeeComponent;YahtzeeView {game:(root.state.gameData||{}).yahtzee||({});receipt:root.state.receipt||({});unit:root.unit;busy:!!root.state.busy;onCommand:function(value){root.send(value)}}}
-    Rectangle {
-        visible:root.settingsOpen;anchors.fill:parent;color:"#eeeee9";z:20
-        MouseArea {anchors.fill:parent}
-        Column {
-            anchors.centerIn:parent;width:1100*root.unit;spacing:32*root.unit
-            Text {text:"ARCADE AI SETTINGS";font.family:"Noto Serif";font.pixelSize:42*root.unit;font.bold:true}
-            Text {width:parent.width;wrapMode:Text.WordWrap;text:"Only this Arcade app changes. The existing Inkling key is read in the native backend; no handwriting, documents, Inkling history, or key material enters game prompts. AI calls can incur API charges.";font.pixelSize:26*root.unit}
-            Row {
-                spacing:18*root.unit
-                Repeater {model:["gpt-5.6-luna","gpt-5.6-terra","gpt-5.6-sol"];ArcadeButton {required property string modelData;text:modelData;width:330*root.unit;unit:root.unit;primary:(root.state.settings||{}).model===modelData;enabled:!root.state.busy;onClicked:root.send({op:"settings",model:modelData,tier:(root.state.settings||{}).tier||"fast"})}}
-            }
-            Row {
-                spacing:18*root.unit
-                ArcadeButton {text:"NORMAL";width:250*root.unit;unit:root.unit;primary:(root.state.settings||{}).tier==="auto";enabled:!root.state.busy;onClicked:root.send({op:"settings",model:root.state.settings.model,tier:"auto"})}
-                ArcadeButton {text:"FAST / PRIORITY";width:300*root.unit;unit:root.unit;primary:(root.state.settings||{}).tier==="fast";enabled:!root.state.busy;onClicked:root.send({op:"settings",model:root.state.settings.model,tier:"fast"})}
-            }
-            Text {width:parent.width;wrapMode:Text.WordWrap;text:"Paper Arcade is GPL-2.0-or-later, without warranty. Space Conquest adapts KDE Konquest v26.08.0. Full credits and license are included in the app bundle and source.";font.pixelSize:23*root.unit;color:"#68665f"}
-            ArcadeButton {text:"BACK TO GAME";width:350*root.unit;unit:root.unit;primary:true;onClicked:{root.settingsOpen=false;root.refresh()}}
-        }
-    }
+    Component {id:originsComponent;TechOriginsView {game:(root.state.gameData||{}).techOrigins||({});receipt:root.state.receipt||({});unit:root.unit;busy:!!root.state.busy;onCommand:function(value){root.send(value)}}}
+    ArcadeAiSettings {visible:root.settingsOpen;anchors.fill:parent;z:20;unit:root.unit;state:root.state;alchemyPage:root.page==="alchemy";onCommand:function(value){root.send(value)};onDismissed:{root.settingsOpen=false;root.refresh()}}
 }

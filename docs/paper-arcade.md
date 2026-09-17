@@ -1,17 +1,88 @@
 # Paper Arcade
 
+## App shelf (0.9.0)
+
+The shelf includes ten games and an Inkling shortcut, with nine tiles per
+page and Previous/Next controls. Apps opened through Arcade are remembered in
+most-recent-first order across restarts. Unopened apps retain their original
+catalog order; previous releases did not record opening history. Returning from
+an Arcade game starts on page one. Opens outside Arcade are not tracked.
+
+Inkling uses AppLoad's existing launcher and its own unchanged canvas, history,
+and settings. It is launched only after the recent-app order is saved. If it
+is not installed, its tile is unavailable. No AI request is made by opening the
+shortcut. Existing save files migrate with an empty recent-app list.
+
+The reviewed AppLoad adapter hides Inkling's duplicate launcher tile while
+Paper Arcade is installed. Inkling stays registered and launchable through
+Arcade; disabling/removing Arcade restores its standalone AppLoad tile after
+the normal runtime restart. Build/install the adapter with
+`scripts/build-appload-control.sh` and `scripts/install-appload-control.sh`.
+The installer backs up the adapter and restores it if runtime verification
+fails; the existing AppLoad adapter rollback workflow also undoes this filter.
+Check the filter with `node --test tests/appload-shelf.test.mjs` and verify
+both the AppLoad shelf and Arcade-to-Inkling launch on the tablet.
+
+Use the existing install/rollback workflow below. OS 3.28.0.172 remains
+unapproved: the released AppLoad package excludes 3.28. The owner's tablet was
+returned to its verified existing 3.27.3.0 slot before this release was installed.
+
 An AppLoad Qt Quick application for Paper Pure OS 3.27.3.0. Space Conquest is
 offline, with a seeded 10 by 10 board, twelve planets, two normal bots, editable
 orders, arrival routes, turn reports, and saved games. Alchemy starts with four
-elements and thirty authored recipes; known combinations work offline. An
-uncharted mix offers a separate, explicitly paid AI discovery. Outwit has three
+elements and 87 authored recipes; known combinations work offline. An
+uncharted mix offers a separately confirmed AI discovery unless AUTO AI is
+explicitly enabled. Outwit has three
 twelve-turn conversation puzzles and three free-form character conversations.
 Version 0.5 adds Hollowkeep, Ironbound, and Hearthlands: three original,
 entirely offline games. Version 0.6 adds Solitaire, Mahjong Solitaire, and solo
 Yahtzee. The home screen is a 3×3 illustrated game shelf in both orientations,
 with original monochrome vector covers and titles, without descriptive copy;
-all nine games remain visible. AI SETTINGS appears only in Alchemy and Outwit.
+all games remain accessible through pagination. AI SETTINGS appears only in Alchemy and Outwit.
 ARCADE returns to the catalog; EXIT returns to AppLoad.
+
+## Tech Origins (0.9.0)
+
+An entirely offline chronology game about Car, Airplane, Camera, Telephone,
+Computer, Refrigerator, Electric light, and Printing press. Each story contains
+four six-card chapters: 192 appearances of 165 distinct milestones. Every card
+has a short definition, story-specific relevance, a deeper explanation, an
+honest date or date range, and museum, university, patent, or institutional
+sources available on request. Text and original vector illustrations are
+bundled; there are no AI requests, network dependencies, or font-based icons.
+
+Choose any story and chapter. One shuffled card anchors the timeline. Tap a
+gap to place the next card; dragging is unnecessary. Incorrect placements
+leave the state untouched and produce no notice, hint, penalty, or full-screen
+refresh. Correct placements reveal the date and relevance, then wait for
+CONTINUE. LEARN MORE and previously placed cards open the reading sheet.
+Overlapping date intervals and same-year events accept either defensible order;
+all pairs are checked, not just adjacent cards. The chronology is not presented
+as proof of causation: explanations distinguish components, supporting crafts,
+historical evidence, and alternative approaches.
+
+Each story preserves its own unfinished chapter, including the explanation
+phase. Replacing an unfinished chapter requires confirmation. Replay keeps
+discoveries and completed chapters. LIBRARY contains that story's revealed
+cards, and completing all four chapters adds a synthesis. All stories and
+chapters are available immediately; there are no scores, timers, lives, streaks,
+or unlock requirements. Portrait and landscape use the same tap-first flow.
+
+Content lives in `src/paper-arcade/content/tech-origins/`. Run
+`node scripts/build-tech-origins.mjs` to validate references, counts, date bounds,
+and text budgets and generate the shared immutable JSON resource. Both the
+native engine and QML use that resource; only small state IDs cross AppLoad IPC.
+`scripts/test-arcade.sh` exercises all 32 chapters, silent rejection, duplicate
+revision protection, save/resume, migration, replay, and both UI orientations.
+
+September 17 validation: all 32 chapters completed through native commands;
+64 QML checks passed, including every authored card's explanation layout in
+both orientations. The real backend IPC test covers silent wrong placement,
+correct reveal, and explanation-phase reopening. Workspace checks/tests and
+the Paper Pure cross-build passed. USB installation preserved every preexisting
+game field against the verified pre-update backup; live portrait navigation,
+wrong placement, correct reveal, and reading were checked. Landscape was
+render-tested locally, not physically rotated during this verification.
 
 ## Solitaire
 
@@ -146,10 +217,11 @@ after every action. Major transitions and manual REFRESH can clear ghosting.
 UI selection and previews do not change a game. There are no new dependencies,
 network requests, credential reads, permanent unlocks, or AI integrations.
 
-The shared atomic save is version 3. Versions 1 and 2 load transactionally with all
+The shared atomic save is version 4. Versions 1, 2, and 3 load transactionally with all
 existing Conquest, Alchemy, Outwit, settings, and drafts retained and the three
 newly added games unstarted; v2 also preserves Hollowkeep, Ironbound, and
-Hearthlands. The next successful save writes v3. Invalid, oversized,
+Hearthlands, and v3 preserves the classics. Tech Origins starts empty for all
+older saves. The next successful save writes v4. Invalid, oversized,
 or unrecognized saves remain protected from overwrite. New game state includes
 exact cards/tiles, RNG state, undo where applicable, and scores. Display-only
 card metadata and previews are reconstructed, not stored. Classic-game undo
@@ -162,6 +234,13 @@ Install/update/disable/uninstall still use `scripts/manage-tablet-app.sh`; see
 reviewed OS/runtime, a closed Arcade app, and a verified backup including app
 state. The helper preserves the prior bundle and verifies activation hashes
 and the complete Xovi/AppLoad invariant. Uninstall does not delete saves.
+
+**Rollback across 0.9:** older binaries reject v4. Preserve the current save
+with a verified checksum before any rollback. A binary-only rollback does not
+make v4 playable; reinstalling 0.9 resumes it. Restoring the paired pre-upgrade
+v3 backup discards subsequent progress and needs the owner's explicit approval.
+Never automatically downgrade the save. Disable, enable, and uninstall use the
+same USB lifecycle helper and preserve progress.
 
 **Rollback across 0.6:** the 0.5 binary rejects v3 rather than silently deleting
 the classics. Before restoring an older save, close Arcade and preserve the
@@ -206,20 +285,75 @@ orders, reports, or other games.
 
 ## Paper Alchemy
 
-The workbench has two editable ingredient slots and one primary MIX action.
-Tap either slot to replace just that ingredient; tapping an element twice makes
-a same-element pair. Successful mixes show a drawn icon, a NEW marker for first
-discoveries, USE RESULT for the next combination, and a favorite star. The
-collection has All/Favorites/Recent filters, search with one-tap clearing,
-multi-line names, and retained scroll positions. Icons are original local line
-art, with deterministic abstract specimens for AI-created names; no emoji fonts
-or downloaded assets are required.
+Version 0.8 keeps two editable ingredient slots, with a selected border but no
+underline. RECIPES, GOALS and HOW TO PLAY live in the top bar, separated from
+AI SETTINGS by a thin rule. The collection count appears only in GOALS.
 
-RECIPES shows only combinations already discovered; tapping one fills the
-workbench without mixing or making an AI request. GOALS and HOW TO PLAY are
-optional panels. MIX always checks authored recipes and the saved AI cache
-offline. Only an uncharted result exposes DISCOVER WITH AI, clearly marked as a
-paid online request. There is no automatic AI fallback or retry.
+ALL TYPES opens origin (All / Built-in / AI-created) and Favorites Only filters.
+SORT offers Default (favorites first, recent activity within each group),
+Recent (last used in a mix or created), and A–Z. Default is selected on launch.
+Mix ingredients and results move to the front, including repeat recipes and
+unsuccessful offline mixes. Selecting or favoriting an element does not count
+as using it. Recency survives restarts; old saves recover available usage from
+their mix history, with discovery order as the fallback.
+Version 0.8.2 validates this optional saved recency index and keeps unknown
+offline mixes reloadable without adding an invalid null no-result cache.
+Filters and sorting are independent and compose with search. Scroll positions are
+retained per filter/sort/search combination. Origin records how an element was
+first discovered, not whether it is real or fictional. Existing AI recipes win
+over newly authored recipes for the same pair, so an update cannot change a
+player's discovered combination. Legacy origins are inferred from the AI cache;
+new discoveries persist their provenance.
+
+Hold an element or a filled slot for its one-sentence definition; new results
+show theirs immediately. Authored definitions cover all built-in elements and
+the early AI vocabulary (including the biology branch). Other legacy names
+get a neutral fallback rather than invented factual claims. New AI replies must
+include a bounded definition and an icon from a local allowlist. The expanded
+original line-art library includes DNA, cells, planets, crystals, books, food,
+animals, tools, weather, boats, music and fungi. No image generation, emoji
+font, external asset download, or API call is needed for icon rendering or
+legacy definitions. Recipes are game associations, not chemistry instructions.
+
+The 87 reachable built-in recipes span nature, food, building, transport,
+inventions and space. GOALS has 38 retroactive milestones: unique discoveries
+(excluding the four starters), AI/built-in counts, specific discoveries, and
+themed sets. It includes a biology set without making biology the only path.
+There is no three-ingredient mode yet; that remains a separate possible unlock.
+
+MIX checks the saved AI cache, then built-in recipes, then remembered no-results.
+By default only an uncharted pair offers the explicitly paid DISCOVER WITH AI
+action. AUTO AI is an opt-in setting: one MIX sends at most one paid request
+for an uncharted pair. It never sends on selection, filtering, startup or a
+snapshot, and does not automatically retry errors or cancellations. Turning it
+off restores the separate confirmation button. Negative discoveries are cached
+with their short reason, so repeating one is free; a later authored recipe can
+supersede a cached negative. All cache/metadata additions are optional in v3
+saves, with bounded validation and atomic persistence.
+
+AI SETTINGS has VIEW PROMPT (the same instruction string used by the backend)
+and LAST REQUEST (exact Alchemy instructions/input prepared this session, held
+in memory only). Inputs contain the two ingredient names/definitions and the
+discovered-name list to discourage synonyms. The prompt welcomes imaginative
+connections, avoids gratuitous technical jargon, and permits no-result answers
+when no satisfying connection exists, without random failures or quotas.
+
+Use the shared USB install/update/rollback/disable/uninstall workflow below;
+it backs up state and preserves prior binaries. Rolling back binaries preserves
+discoveries, although older versions do not expose these controls or definitions.
+Validate the old save read-only before deployment and verify both orientations,
+origin/favorite/sort combinations, definitions, goals, prompt view, default High
+reasoning, opt-in AI behavior and cached no-results. Native and IPC tests use a
+fake AI worker; live synthetic smoke testing does not read or write player saves.
+
+September 17 validation: native recipe reachability, metadata, legacy-save,
+reasoning and no-result tests passed; the IPC suite exercised opt-in auto AI,
+offline reuse and no-result persistence. All 58 QML checks passed. On Paper
+Pure 3.27.3.0, the updated workbench, existing discovery icons, grouped goals,
+and default High/Ask First settings were visually checked. One isolated paid
+synthetic request passed the new structured-output schema without touching
+player data. The USB deployment retained the previous binary and verified the
+full Xovi/AppLoad runtime invariant.
 
 ## Outwit
 
@@ -324,10 +458,13 @@ This is a dialogue-quality sample, not proof that every path is balanced.
 
 The native backend uses the existing owner-approved Inkling API key. It never
 loads Inkling canvases, chat history, or documents. Each AI request contains
-only the selected ingredients or the current Outwit game context. Requests use
+only Alchemy ingredient definitions/discovered names or the current Outwit game context. Requests use
 the Responses API, strict structured output, store=false, bounded timeouts,
 and no automatic retry. Failed/cancelled requests do not advance a turn.
-Luna is the default model; model and tier controls are independent of Inkling.
+Luna is the default model. Model, tier, and Low/Medium/High reasoning controls
+are independent of Inkling. Reasoning defaults to High, including older saves
+without that setting; this applies to Alchemy and Outwit. The output budget is
+6,000 tokens to leave room for reasoning as well as the short structured reply.
 API use incurs charges. No live AI request is needed for offline tests.
 
 Player dialogue is supplied as user input, separate from authored instructions.

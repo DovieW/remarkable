@@ -110,15 +110,15 @@ static void testDungeon() {
     g=dungeon();g.hp=1;g.block=0;for(auto &e:g.enemies){e.active=true;e.intent={g.pos};}assert(g.command({{"op","hollowkeep_end"}}).ok);assert(g.phase=="lost");roundTrip(g);
 }
 static void testIntegration() {
-    ArcadeEngine engine;auto v1=engine.snapshot();v1["version"]=1;for(auto key:{"hollowkeep","ironbound","hearthlands","solitaire","mahjong","yahtzee"})v1.remove(key);
-    ArcadeEngine migrated;assert(migrated.load(v1));auto preserved=migrated.snapshot();preserved["version"]=1;for(auto key:{"hollowkeep","ironbound","hearthlands","solitaire","mahjong","yahtzee"})preserved.remove(key);assert(preserved==v1);
+    ArcadeEngine engine;auto v1=engine.snapshot();v1["version"]=1;for(auto key:{"hollowkeep","ironbound","hearthlands","solitaire","mahjong","yahtzee","techOrigins"})v1.remove(key);
+    ArcadeEngine migrated;assert(migrated.load(v1));auto preserved=migrated.snapshot();preserved["version"]=1;for(auto key:{"hollowkeep","ironbound","hearthlands","solitaire","mahjong","yahtzee","techOrigins"})preserved.remove(key);assert(preserved==v1);
     for(auto key:{"hollowkeep","ironbound","hearthlands"}){auto bad=engine.snapshot();bad.remove(key);auto before=migrated.snapshot();assert(!migrated.load(bad));assert(migrated.snapshot()==before);}
     auto before=engine.snapshot();assert(!engine.offlineCommand({{"op","hearthlands_new"},{"seed",1}}).ok);assert(engine.snapshot()==before);
     QJsonObject cmd{{"op","hearthlands_new"},{"seed",1},{"revision",0}};assert(engine.offlineCommand(cmd).ok);before=engine.snapshot();assert(!engine.offlineCommand(cmd).ok);assert(engine.snapshot()==before);
     assert(engine.snapshot()["conquest"]==v1["conquest"]&&engine.snapshot()["scenarios"]==v1["scenarios"]&&engine.snapshot()["drafts"]==v1["drafts"]);
     assert(!engine.snapshot().contains("gameData"));assert(engine.display().contains("gameData"));assert(migrated.load(engine.snapshot()));assert(migrated.snapshot()==engine.snapshot());
-    auto v2=engine.snapshot();v2["version"]=2;for(auto key:{"solitaire","mahjong","yahtzee"})v2.remove(key);
-    assert(migrated.load(v2));auto restored=migrated.snapshot();restored["version"]=2;for(auto key:{"solitaire","mahjong","yahtzee"})restored.remove(key);assert(restored==v2);
+    auto v2=engine.snapshot();v2["version"]=2;for(auto key:{"solitaire","mahjong","yahtzee","techOrigins"})v2.remove(key);
+    assert(migrated.load(v2));auto restored=migrated.snapshot();restored["version"]=2;for(auto key:{"solitaire","mahjong","yahtzee","techOrigins"})restored.remove(key);assert(restored==v2);
     auto legacy=engine.snapshot();
     for(auto key:{"solitaire","mahjong","yahtzee"}) {
         QJsonObject c{{"op",QString(key)+"_new"},{"seed",42},{"draw",3},{"revision",0}};

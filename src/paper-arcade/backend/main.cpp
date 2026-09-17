@@ -109,7 +109,8 @@ int main(int argc,char **argv) {
         QJsonObject command{{"op","alchemy_ai"},{"a","Air"},{"b","Air"}};
         auto response=requestArcadeAi(engine.request(command,error),cancel,error);
         if(error.isEmpty())engine.complete(command,response);
-        bool ok=error.isEmpty()&&engine.alchemy["elements"].toArray().size()==5;
+        auto status=engine.alchemy["last_mix"].toObject()["status"].toString();
+        bool ok=error.isEmpty()&&(status=="result"||status=="empty");
         puts(ok?"PASS: synthetic Arcade structured-output request; no game files modified.":"FAIL: synthetic AI test; credentials and provider response withheld.");
         curl_global_cleanup();return ok?0:1;
     }
@@ -136,7 +137,7 @@ int main(int argc,char **argv) {
     if(connect(fd,reinterpret_cast<sockaddr *>(&address),sizeof(address))){close(fd);return 1;}
     curl_global_init(CURL_GLOBAL_DEFAULT);
     std::atomic_bool cancel{false},ready{false};std::thread worker;bool busy=false;
-    QJsonObject pending,result,receipt;QString failure;
+    QJsonObject pending,result,receipt;QString failure,lastAlchemyRequest;
     QString noticeKind=writable?"info":"error";
     auto acknowledge=[&](const QJsonObject &command,const QString &status) {
         receipt={{"id",command["id"].toString().left(80)},{"op",command["op"]},{"status",status}};
@@ -145,6 +146,8 @@ int main(int argc,char **argv) {
         auto value=engine.display();value["busy"]=busy;value["notice"]=notice;value["writable"]=writable;
         value["noticeKind"]=noticeKind;value["receipt"]=receipt;
         value["quietUpdate"]=!screenChanged;
+        value["lastAlchemyRequest"]=lastAlchemyRequest;
+        value["inklingAvailable"]=QFileInfo::exists("/home/root/xovi/exthome/appload/inkling/manifest.json");
         return sendMessage(fd,101,QJsonDocument(value).toJson(QJsonDocument::Compact));
     };
     snapshot();
@@ -174,6 +177,21 @@ int main(int argc,char **argv) {
         if(parse.error!=QJsonParseError::NoError||!document.isObject()){notice="Invalid application command.";noticeKind="error";snapshot();continue;}
         auto command=document.object();auto op=command["op"].toString();
         if(op=="cancel_ai"){if(busy){cancel=true;notice="Cancelling AI request…";}snapshot();continue;}
+        if(op=="open_app"&&writable) {
+            const auto id=command["app"].toString();
+            if(!ArcadeEngine::catalogId(id)||(id=="inkling"&&!QFileInfo::exists("/home/root/xovi/exthome/appload/inkling/manifest.json"))) {
+                notice="App is not available.";noticeKind="error";acknowledge(command,"error");snapshot();continue;
+            }
+            const auto before=engine.recentlyOpened;
+            engine.command(command);
+            if(!save(engine)) {
+                engine.recentlyOpened=before;writable=false;notice="Could not save recent apps.";noticeKind="error";acknowledge(command,"error");
+            } else {
+                if(!busy){notice.clear();noticeKind="info";}
+                acknowledge(command,"done");
+            }
+            snapshot(false);continue;
+        }
         // Draft writes stay available during the worker's immutable AI request.
         // They never replace its receipt or Thinking/error notice.
         if(writable&&op=="outwit_draft") {
@@ -183,15 +201,29 @@ int main(int argc,char **argv) {
             snapshot(!writable||!quietNotice(message,engine));continue;
         }
         if(!writable||busy){notice=busy?"An AI turn is in progress. Cancel it before changing games.":"Save is read-only; no changes made.";noticeKind="error";acknowledge(command,"error");snapshot();continue;}
+        // One explicit MIX may opt into one AI call. Known recipes and remembered
+        // misses never call the network; snapshots/reconnects never initiate work.
+        if(op=="mix"&&engine.settings["alchemyAutoAi"].toBool()) {
+            auto key=ArcadeEngine::pair(command["a"].toString(),command["b"].toString());
+            auto elements=engine.alchemy["elements"].toArray();
+            if(elements.contains(command["a"])&&elements.contains(command["b"])&&
+               !ArcadeEngine::recipes().contains(key)&&!engine.alchemy["cache"].toObject().contains(key)&&
+               !engine.alchemy.value("misses").toObject().contains(key)) {
+                op="alchemy_ai";command["op"]=op;
+            }
+        }
         if(ArcadeEngine::offlineOp(op)) {
             const auto outcome=engine.offlineCommand(command);
-            notice=outcome.message;noticeKind=outcome.ok?"info":"error";
-            acknowledge(command,outcome.ok?"done":"error");
+            const bool silentRejection=!outcome.ok&&outcome.message.isEmpty()&&op=="tech_origins_place";
+            notice=outcome.message;noticeKind=outcome.ok||silentRejection?"info":"error";
+            acknowledge(command,outcome.ok?"done":silentRejection?"rejected":"error");
             if(outcome.ok&&!save(engine)){writable=false;notice="Could not save the game. Current state remains in memory; storage needs attention.";noticeKind="error";acknowledge(command,"error");}
             snapshot(outcome.refresh||!writable);
         } else if(op=="alchemy_ai"||op=="outwit_turn") {
             failure.clear();auto request=engine.request(command,failure);
             if(!failure.isEmpty()){notice=failure;noticeKind="error";acknowledge(command,"error");snapshot();continue;}
+            if(op=="alchemy_ai")lastAlchemyRequest=request["instructions"].toString()+"\n\nREQUEST INPUT\n"+
+                request["input"].toArray().last().toObject()["content"].toString();
             pending=command;cancel=false;busy=true;notice="Thinking…";noticeKind="info";acknowledge(command,"pending");snapshot();
             worker=std::thread([&,request]{result=requestArcadeAi(request,cancel,failure);ready.store(true);});
         } else {

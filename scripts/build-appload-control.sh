@@ -62,6 +62,8 @@ git -C "$output/appload" apply --check --unidiff-zero "$root/patches/appload/000
 git -C "$output/appload" apply --unidiff-zero "$root/patches/appload/0005-register-inkling-native-surface.patch"
 git -C "$output/appload" apply --check --unidiff-zero "$root/patches/appload/0006-return-to-launcher.patch"
 git -C "$output/appload" apply --unidiff-zero "$root/patches/appload/0006-return-to-launcher.patch"
+git -C "$output/appload" apply --check --unidiff-zero "$root/patches/appload/0007-hide-arcade-owned-inkling-tile.patch"
+git -C "$output/appload" apply --unidiff-zero "$root/patches/appload/0007-hide-arcade-owned-inkling-tile.patch"
 install -m 0644 "$root/src/inkling/native/InkSurface.cpp" "$output/appload/src/InkSurface.cpp"
 install -m 0644 "$root/src/inkling/native/InkSurface.h" "$output/appload/src/InkSurface.h"
 install -m 0644 "$root/src/shared/native/TextNavigation.h" "$output/appload/src/TextNavigation.h"

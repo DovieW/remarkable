@@ -1,5 +1,6 @@
 import QtQuick 2.15
 import QtTest 1.2
+import net.asivery.AppLoad 1.0
 Rectangle {
     id:stage;width:1872;height:1872
     property var ghostBuster:({forceClearNow:function(reason){stage.refreshes++}})
@@ -20,10 +21,10 @@ Rectangle {
         function open(id){arcade.page=id;wait(50);var v=item(id+"View");commands.target=v;commands.clear();return v}
         function fits(o){var p=o.mapToItem(arcade,0,0);verify(p.x>=-1&&p.y>=-1&&p.x+o.width<=arcade.width+1&&p.y+o.height<=arcade.height+1,o.objectName+" outside viewport")}
         function test_nine_clean_tiles_in_both_orientations(){
-            compare(arcade.catalog.length,9)
+            compare(arcade.catalog.length,11)
             for(var o=0;o<2;o++){
                 arcade.width=o?1404:1872;arcade.height=o?1872:1404;arcade.page="home";wait(30);verify(!item("arcadeAiSettings").visible)
-                var grid=item("arcadeHomeGrid");fits(grid);verify(grid.height>arcade.height*.75)
+                var grid=item("arcadeHomeGrid");fits(grid);verify(grid.height>arcade.height*.70)
                 for(var i=0;i<9;i++){
                     var id=arcade.catalog[i].id,tile=item("arcadeTile-"+id),cover=item("arcadeCover-"+id),title=item("arcadeTitle-"+id)
                     fits(tile);fits(cover);fits(title);verify(tile.width>300);verify(tile.height>200)
@@ -36,7 +37,33 @@ Rectangle {
             for(var j=0;j<9;j++){arcade.page="home";wait(20);mouseClick(item("arcadeTile-"+arcade.catalog[j].id));compare(arcade.page,arcade.catalog[j].id)}
             arcade.page="alchemy";verify(item("arcadeAiSettings").visible);arcade.page="outwit";verify(item("arcadeAiSettings").visible)
         }
-        function test_home_is_read_only_and_respects_save_lock(){
+        function test_pagination_recent_order_and_inkling_launch(){
+            var home=item("arcadeHome"),endpoint=item("arcadeEndpoint")
+            compare(home.pageCount,2);compare(home.pageIndex,0)
+            verify(!item("arcadePreviousPage").enabled)
+            for(var orientation=0;orientation<2;orientation++){
+                arcade.width=orientation?1404:1872;arcade.height=orientation?1872:1404
+                mouseClick(item("arcadeNextPage"));compare(home.pageIndex,1)
+                verify(!item("arcadeNextPage").enabled);fits(item("arcadeTile-inkling"));fits(item("arcadeNextPage"))
+                verify(findChild(arcade,"arcadeTile-conquest")===null)
+                wait(60);grabImage(arcade).save("build/arcade-qa/inkling-shelf-"+(orientation?"portrait":"landscape")+".png")
+                mouseClick(item("arcadePreviousPage"));compare(home.pageIndex,0)
+            }
+            var s=JSON.parse(JSON.stringify(arcade.state));s.recentlyOpened=["yahtzee","inkling","solitaire"];s.inklingAvailable=true;arcade.state=s;wait(30)
+            compare(home.orderedCatalog[0].id,"yahtzee");compare(home.orderedCatalog[1].id,"inkling");compare(home.orderedCatalog[3].id,"conquest")
+            var launches=AppLoadLauncher.launches.length
+            mouseClick(item("arcadeTile-inkling"));verify(arcade.pendingInkling!=="");compare(arcade.page,"home");compare(AppLoadLauncher.launches.length,launches)
+            var sent=JSON.parse(endpoint.sent[endpoint.sent.length-1].contents);compare(sent.op,"open_app");compare(sent.app,"inkling")
+            mouseClick(item("arcadeTile-inkling"));compare(JSON.parse(endpoint.sent[endpoint.sent.length-1].contents).id,sent.id)
+            s.receipt={id:sent.id,status:"done"};arcade.state=JSON.parse(JSON.stringify(s));wait(30)
+            compare(AppLoadLauncher.launches.length,launches+1);compare(AppLoadLauncher.launches[launches],"inkling");compare(arcade.pendingInkling,"")
+            arcade.state=JSON.parse(JSON.stringify(s));compare(AppLoadLauncher.launches.length,launches+1)
+            mouseClick(item("arcadeTile-inkling"));sent=JSON.parse(endpoint.sent[endpoint.sent.length-1].contents)
+            s.receipt={id:sent.id,status:"error"};arcade.state=JSON.parse(JSON.stringify(s));compare(arcade.pendingInkling,"");compare(AppLoadLauncher.launches.length,launches+1)
+            s.inklingAvailable=false;arcade.state=JSON.parse(JSON.stringify(s));mouseClick(item("arcadeTile-inkling"));compare(arcade.pendingInkling,"")
+            home.pageIndex=1;arcade.page="solitaire";arcade.page="home";compare(home.pageIndex,0)
+        }
+        function test_home_preserves_games_and_respects_save_lock(){
             var before=JSON.stringify(arcade.state),state=JSON.parse(before);state.writable=false;arcade.state=state
             mouseClick(item("arcadeTile-solitaire"));compare(arcade.page,"home")
             compare(JSON.stringify(arcade.state),JSON.stringify(state))

@@ -7,6 +7,7 @@
 #include "Solitaire.h"
 #include "Mahjong.h"
 #include "Yahtzee.h"
+#include "TechOrigins.h"
 #include <QJsonDocument>
 
 class ArcadeEngine {
@@ -18,7 +19,11 @@ public:
     Solitaire solitaire;
     Mahjong mahjong;
     Yahtzee yahtzee;
+    TechOrigins techOrigins;
     QJsonObject alchemy,scenarios,settings,drafts;
+    QJsonArray recentlyOpened;
+    static bool catalogId(const QString &id);
+    static QStringList catalogIds();
     QString scenario="merchant";
     ArcadeEngine();
     QJsonObject snapshot() const;
@@ -31,7 +36,11 @@ public:
     QString complete(const QJsonObject &command,const QJsonObject &result);
     static QString pair(const QString &a,const QString &b);
     static QJsonObject recipes();
+    QJsonObject alchemyDetails() const;
+    QJsonArray alchemyGoals() const;
     static QJsonObject newScenario(const QString &id);
 private:
+    QJsonArray alchemyRecent() const;
+    void touchAlchemy(const QString &a,const QString &b,const QString &result=QString());
     QString combine(const QString &a,const QString &b,const QString &result,const QString &source);
 };
