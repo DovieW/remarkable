@@ -22,7 +22,7 @@ core_runtime_healthy() {
   for app in paperboard paperterm chat; do
     test -s "/home/root/xovi/exthome/appload/$app/manifest.json" || return 1
   done
-  mount | grep -Eq '^/dev/mmcblk0p3 on / type ext4 \(ro[,)]' || return 1
+  mount | grep -Eq '^/dev/mmcblk0p[23] on / type ext4 \(ro[,)]' || return 1
 }
 
 stock_runtime_healthy() {

@@ -7,6 +7,11 @@
     "model": "reMarkable Paper Pure"
   },
   "approved_os": {
+    "3.28.0.172": {
+      "sdk": "tatsu-3.27.0.97",
+      "status": "runtime-verified",
+      "notes": "Paper Pure migration with AppLoad 0.6.0 custom adapter and Xovi extensions 19.0.0-r4. Legacy stock-UI and app package manifests remain OS-pinned; do not reuse their 3.27 package set."
+    },
     "3.27.3.0": {
       "sdk": "tatsu-3.27.0.97",
       "status": "tested",

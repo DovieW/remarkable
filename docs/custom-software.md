@@ -1,5 +1,9 @@
 # Custom software stack
 
+For the September 28 migration to OS 3.28.0.172 and AppLoad 0.6.0, see
+[the 3.28 migration record](firmware-3.28.md). The tables below describe the
+older 3.27 baseline, not the current upgraded tablet.
+
 This document records the Paper Pure application stack first installed on
 July 14, 2026 and expanded on August 11, 2026. It was verified against
 reMarkable OS image `3.27.3.0` on the `aarch64`/`rmppure` platform.

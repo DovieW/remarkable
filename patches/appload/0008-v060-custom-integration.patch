@@ -1,0 +1,198 @@
+diff --git a/appload.pro b/appload.pro
+index b3308b4..9321fd8 100644
+--- a/appload.pro
++++ b/appload.pro
+@@ -7,3 +7,3 @@ SOURCES +=  src/main.cpp src/management.cpp src/AppLoad.cpp src/AppLoadCoordinat
+             src/qtfb/fbmanagement.cpp src/qtfb/FBController.cpp \
+-            src/keyboard/layout.cpp
++            src/keyboard/layout.cpp src/InkSurface.cpp
+
+@@ -11,3 +11,3 @@ HEADERS +=  src/AppLoad.h src/AppLoadCoordinator.h src/library.h src/AppLibrary.
+             src/qtfb/FBController.h src/qtfb/fbmanagement.h \
+-            src/keyboard/layout.h src/Launcher.h src/EmuOnly.h
++            src/keyboard/layout.h src/Launcher.h src/EmuOnly.h src/InkSurface.h src/TextNavigation.h
+
+diff --git a/resources/qml/appload.qml b/resources/qml/appload.qml
+index 138da65..fadeef0 100644
+--- a/resources/qml/appload.qml
++++ b/resources/qml/appload.qml
+@@ -29,3 +29,40 @@ Rectangle {
+
++    // Filter only the shelf, never the library used by launchApplication.
++    // Keep standalone Inkling accessible when Arcade is absent or disabled.
++    function shelfApplications(applications) {
++        var hasArcade = false;
++        for (var i = 0; i < applications.length; ++i) {
++            if (applications[i].id === "paper-arcade") hasArcade = true;
++        }
++        var visible = [];
++        for (var j = 0; j < applications.length; ++j) {
++            if (!hasArcade || applications[j].id !== "inkling") visible.push(applications[j]);
++        }
++        return visible;
++    }
++
++    function snapshotApplication(modelData) {
++        if(modelData === undefined || modelData === null) return null;
++        return {
++            id: modelData.id,
++            name: modelData.name,
++            supportsScaling: modelData.supportsScaling,
++            canHaveMultipleFrontends: modelData.canHaveMultipleFrontends,
++            virtualKeyboardLayout: modelData.virtualKeyboardLayout,
++            disablesWindowedMode: modelData.disablesWindowedMode,
++            externalType: modelData.externalType,
++            aspectRatio: modelData.aspectRatio,
++            supportsRotation: modelData.supportsRotation,
++            width: modelData.width
++        };
++    }
++
+     function launchWindow(modelData, extraArgs, extraEnv) {
++        // Creating the QML window can invalidate a GridView delegate's live
++        // modelData wrapper. Copy every value used below before createObject().
++        modelData = snapshotApplication(modelData);
++        if(modelData === null || typeof modelData.id !== "string" || typeof modelData.name !== "string") {
++            console.log("Cannot launch an application without model data.");
++            return null;
++        }
+         let qtfbKey = -1;
+@@ -53,2 +90,3 @@ Rectangle {
+
++            win.appID = modelData.id;
+             win.appName = modelData.name;
+@@ -80,3 +118,3 @@ Rectangle {
+             win.closed.connect(() => {
+-                win.destroy();
++                _appLoadView.parent.visible = true;
+                 if(_appLoadView.virtualKeyboardRef.active && _appLoadView.virtualKeyboardRef.config === win.keyboardConfig) {
+@@ -84,2 +122,3 @@ Rectangle {
+                 }
++                win.destroy();
+             });
+@@ -103,4 +142,4 @@ Rectangle {
+                     console.log("Launching: " + id);
+-                    const window = launchWindow(i, args, env);
+-                    if(i.disablesWindowedMode || !windowed) window.maximize();
++                    const application = snapshotApplication(i), window = launchWindow(application, args, env);
++                    if(window && (application.disablesWindowedMode || !windowed)) window.maximize();
+                     return;
+@@ -212,3 +251,3 @@ Rectangle {
+             id: gridView
+-            model: library.applications
++            model: shelfApplications(library.applications)
+             cellWidth: 200 + 20
+@@ -219,2 +258,4 @@ Rectangle {
+                 required property var modelData
++                property var launchData: null
++                Component.onCompleted: launchData = snapshotApplication(modelData)
+                 anchors.margins: 10
+@@ -248,7 +289,9 @@ Rectangle {
+                     onClicked: () => {
+-                        launchWindow(modelData).maximize();
++                        const window = launchWindow(launchData);
++                        if(window) window.maximize();
+                     }
+                     onPressAndHold: () => {
+-                        const window = launchWindow(modelData);
+-                        if(modelData.disablesWindowedMode) {
++                        const application = launchData;
++                        const window = launchWindow(application);
++                        if(window && application.disablesWindowedMode) {
+                             window.maximize();
+diff --git a/resources/qml/window.qml b/resources/qml/window.qml
+index e2d1a31..32a0555 100644
+--- a/resources/qml/window.qml
++++ b/resources/qml/window.qml
+@@ -24,2 +24,3 @@ FocusScope {
+
++    property string appID: ""
+     property alias appName: _appName.text
+@@ -490,3 +491,3 @@ FocusScope {
+         z: 1600
+-        visible: fullscreen && !forceTopBarVisible
++        visible: fullscreen && !forceTopBarVisible && ["inkling", "chat", "chat-diagnostic", "paperterm", "paper-arcade"].indexOf(appID) < 0
+         text: "<Swipe>"
+diff --git a/src/Launcher.h b/src/Launcher.h
+index a08ea3d..61c07de 100644
+--- a/src/Launcher.h
++++ b/src/Launcher.h
+@@ -7,3 +7,27 @@ class AppLoadLauncher : public QObject {
+ public:
+-    explicit AppLoadLauncher(QObject *parent = nullptr): QObject(parent) {}
++    explicit AppLoadLauncher(QObject *parent = nullptr): QObject(parent) {
++        // A deliberately tiny host-control adapter. The containing directory
++        // is installed root-only; no shell, arguments, or environment cross
++        // this boundary. An atomic rename publishes one validated app ID.
++        QDir().mkpath("/run/paperboard-appload");
++        QFile::setPermissions("/run/paperboard-appload", QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
++        auto *timer = new QTimer(this);
++        connect(timer, &QTimer::timeout, this, [this]() {
++            static const QString path = "/run/paperboard-appload/launch";
++            QFile request(path);
++            if (!request.exists() || !request.open(QIODevice::ReadOnly | QIODevice::Text)) {
++                return;
++            }
++            const QString id = QString::fromUtf8(request.readAll()).trimmed();
++            request.close();
++            QFile::remove(path);
++            static const QRegularExpression allowed("^(external::)?[A-Za-z0-9][A-Za-z0-9._-]{0,126}$");
++            if (!allowed.match(id).hasMatch()) {
++                qWarning() << "Rejected invalid Paperboard AppLoad request";
++                return;
++            }
++            emit requestLaunch(id, {}, {}, false);
++        });
++        timer->start(250);
++    }
+     static QObject *qmlSingleton(QQmlEngine *engine, QJSEngine *scriptEngine) {
+diff --git a/src/main.cpp b/src/main.cpp
+index 2bcd363..9383e9f 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -7,2 +7,4 @@
+ #include "AppLibrary.h"
++#include "InkSurface.h"
++#include "TextNavigation.h"
+ #include "AppLoad.h"
+@@ -63,2 +65,4 @@ int main(int argc, char *argv[])
+     qmlRegisterType<AppLoadLibrary>("net.asivery.AppLoad", 1, 0, "AppLoadLibrary");
++    qmlRegisterType<InkSurface>("net.asivery.Inkling", 1, 0, "InkSurface");
++    qmlRegisterType<TextNavigation>("net.asivery.TextTools", 1, 0, "TextNavigation");
+     qmlRegisterType<AppLoadApplication>("net.asivery.AppLoad", 1, 0, "AppLoadApplication");
+diff --git a/xovi/make.sh b/xovi/make.sh
+index a968ae0..b111990 100755
+--- a/xovi/make.sh
++++ b/xovi/make.sh
+@@ -8,3 +8,4 @@ cp -rv template/* temporary/
+
+-rcc --no-compress -g cpp ../resources/resources.qrc | sed '/#ifdef _MSC_VER/,/#endif/d' | sed -n '/#ifdef/q;p' > temporary/resources.cpp
++rcc --no-compress -g cpp ../resources/resources.qrc > temporary/resources.full.cpp
++sed '/#ifdef _MSC_VER/,/#endif/d' temporary/resources.full.cpp | sed -n '/#ifdef/q;p' > temporary/resources.cpp
+
+diff --git a/xovi/template/appload.pro b/xovi/template/appload.pro
+index 2f9c00b..656c783 100644
+--- a/xovi/template/appload.pro
++++ b/xovi/template/appload.pro
+@@ -6,5 +6,5 @@ CONFIG += shared plugin no_plugin_name_prefix
+
+-SOURCES += src/main.cpp xovi.cpp src/management.cpp src/AppLoad.cpp src/AppLoadCoordinator.cpp src/library.cpp src/libraryexternals.cpp src/qtfb/fbmanagement.cpp src/qtfb/FBController.cpp src/keyboard/layout.cpp
++SOURCES += src/main.cpp xovi.cpp src/management.cpp src/AppLoad.cpp src/AppLoadCoordinator.cpp src/library.cpp src/libraryexternals.cpp src/qtfb/fbmanagement.cpp src/qtfb/FBController.cpp src/keyboard/layout.cpp src/InkSurface.cpp
+ HEADERS += src/AppLoad.h src/AppLoadCoordinator.h src/library.h src/AppLibrary.h \
+-            src/qtfb/FBController.h src/qtfb/fbmanagement.h src/keyboard/layout.h src/Launcher.h
++            src/qtfb/FBController.h src/qtfb/fbmanagement.h src/keyboard/layout.h src/Launcher.h src/InkSurface.h src/TextNavigation.h
+
+diff --git a/xovi/template/src/main.cpp b/xovi/template/src/main.cpp
+index a744b8c..1fc9938 100644
+--- a/xovi/template/src/main.cpp
++++ b/xovi/template/src/main.cpp
+@@ -10,2 +10,4 @@
+ #include "AppLoad.h"
++#include "InkSurface.h"
++#include "TextNavigation.h"
+ #include "management.h"
+@@ -27,2 +29,4 @@ extern "C" {
+         qmlRegisterType<AppLoadApplication>("net.asivery.AppLoad", 1, 0, "AppLoadApplication");
++        qmlRegisterType<InkSurface>("net.asivery.Inkling", 1, 0, "InkSurface");
++        qmlRegisterType<TextNavigation>("net.asivery.TextTools", 1, 0, "TextNavigation");
+         qmlRegisterType<FBController>("net.asivery.Framebuffer", 1, 0, "FBController");

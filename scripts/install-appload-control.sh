@@ -52,6 +52,12 @@ identity="$(ssh "${ssh_options[@]}" "$host" \
   'printf "%s|%s|" "$(hostname)" "$(uname -m)"; sed -n '\''s/^IMG_VERSION="\(.*\)"/\1/p'\'' /etc/os-release')"
 IFS='|' read -r platform architecture os_version <<<"$identity"
 [[ "$platform" == imx93-tatsu && "$architecture" == aarch64 ]] || die 'target is not a Paper Pure'
+test -s "$ROOT/build/appload-control/appload.version" || die 'rebuild adapter to record its firmware-specific version'
+adapter_version=$(<"$ROOT/build/appload-control/appload.version")
+case "$os_version:$adapter_version" in
+  3.27.3.0:0.5.3|3.28.0.172:0.6.0) ;;
+  *) die "AppLoad $adapter_version is not approved for OS $os_version" ;;
+esac
 node -e 'const c=require(process.argv[1]); process.exit(c.approved_os[process.argv[2]] ? 0 : 1)' \
   "$ROOT/config/compatibility.json" "$os_version" || die "OS $os_version is not approved"
 ssh "${ssh_options[@]}" "$host" "test -s '$remote'" || die 'installed AppLoad adapter is missing'

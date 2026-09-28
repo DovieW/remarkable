@@ -129,7 +129,7 @@ systemctl daemon-reload
 systemctl enable "$unit"
 restore_root
 trap - EXIT INT TERM
-mount | grep -Eq '^/dev/mmcblk0p3 on / type ext4 \(ro[,]'
+mount | grep -Eq '^/dev/mmcblk0p[23] on / type ext4 \(ro[,]'
 REMOTE
 }
 
@@ -148,7 +148,7 @@ rm -f "/etc/systemd/system/$unit"
 systemctl daemon-reload
 restore_root
 trap - EXIT INT TERM
-mount | grep -Eq '^/dev/mmcblk0p3 on / type ext4 \(ro[,]'
+mount | grep -Eq '^/dev/mmcblk0p[23] on / type ext4 \(ro[,]'
 REMOTE
 }
 

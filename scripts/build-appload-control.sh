@@ -2,7 +2,8 @@
 set -Eeuo pipefail
 
 readonly appload_url=https://github.com/asivery/rm-appload.git
-readonly appload_commit=123c29eb2fa6d1025cb3fa1b47bece6cee0a74f6
+appload_commit=123c29eb2fa6d1025cb3fa1b47bece6cee0a74f6
+appload_version=0.5.3
 readonly xovi_commit=2b99649f5e4fd6288be7792a8570bd16418adb70
 readonly root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 readonly output="$root/build/appload-control"
@@ -10,13 +11,23 @@ sdk_root=${REMARKABLE_SDK_ROOT:-$HOME/.local/share/remarkable-sdk/tatsu-3.27.0.9
 
 while (($#)); do
   case "$1" in
+    --appload-version)
+      (($# >= 2)) || { echo "--appload-version requires a value" >&2; exit 2; }
+      appload_version=$2
+      case "$appload_version" in
+        0.5.3) appload_commit=123c29eb2fa6d1025cb3fa1b47bece6cee0a74f6 ;;
+        0.6.0) appload_commit=7ec0830c97570bf5c607f3f458ea78edfa03e5a3 ;;
+        *) echo "unsupported AppLoad version" >&2; exit 2 ;;
+      esac
+      shift 2
+      ;;
     --sdk-root)
       (($# >= 2)) || { echo "--sdk-root requires a value" >&2; exit 2; }
       sdk_root=$2
       shift 2
       ;;
     -h|--help)
-      echo "usage: $0 [--sdk-root DIRECTORY]"
+      echo "usage: $0 [--sdk-root DIRECTORY] [--appload-version 0.5.3|0.6.0]"
       exit 0
       ;;
     *)
@@ -50,6 +61,10 @@ mkdir -p "$root/build"
 rm -rf "$output"
 git clone --filter=blob:none "$appload_url" "$output/appload"
 git -C "$output/appload" checkout --detach "$appload_commit"
+if [[ "$appload_version" == 0.6.0 ]]; then
+  git -C "$output/appload" apply --check "$root/patches/appload/0008-v060-custom-integration.patch"
+  git -C "$output/appload" apply "$root/patches/appload/0008-v060-custom-integration.patch"
+else
 git -C "$output/appload" apply --check "$root/patches/appload/0001-root-only-launch-inbox.patch"
 git -C "$output/appload" apply "$root/patches/appload/0001-root-only-launch-inbox.patch"
 git -C "$output/appload" apply --check "$root/patches/appload/0002-stabilize-launch-model.patch"
@@ -64,6 +79,7 @@ git -C "$output/appload" apply --check --unidiff-zero "$root/patches/appload/000
 git -C "$output/appload" apply --unidiff-zero "$root/patches/appload/0006-return-to-launcher.patch"
 git -C "$output/appload" apply --check --unidiff-zero "$root/patches/appload/0007-hide-arcade-owned-inkling-tile.patch"
 git -C "$output/appload" apply --unidiff-zero "$root/patches/appload/0007-hide-arcade-owned-inkling-tile.patch"
+fi
 install -m 0644 "$root/src/inkling/native/InkSurface.cpp" "$output/appload/src/InkSurface.cpp"
 install -m 0644 "$root/src/inkling/native/InkSurface.h" "$output/appload/src/InkSurface.h"
 install -m 0644 "$root/src/shared/native/TextNavigation.h" "$output/appload/src/TextNavigation.h"
@@ -80,4 +96,5 @@ else
 fi
 (cd "$output/appload/xovi" && ./make.sh)
 sha256sum "$output/appload/xovi/appload.so" >"$output/appload.so.sha256"
+printf '%s\n' "$appload_version" >"$output/appload.version"
 echo "Built $output/appload/xovi/appload.so"

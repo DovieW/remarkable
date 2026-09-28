@@ -107,7 +107,7 @@ grep -Fq '/home/root/xovi/extensions.d/appload.so' "/proc/$pid/maps"
 test "$require_paperboard" = false || test -s /home/root/xovi/exthome/appload/paperboard/manifest.json
 test "$require_paperterm" = false || test -s /home/root/xovi/exthome/appload/paperterm/manifest.json
 test "$require_chat" = false || test -s /home/root/xovi/exthome/appload/chat/manifest.json
-mount | grep -Eq '^/dev/mmcblk0p3 on / type ext4 \(ro[,)]'
+mount | grep -Eq '^/dev/mmcblk0p[23] on / type ext4 \(ro[,)]'
 for app in inkling paper-arcade chat-diagnostic; do
   if test -d "/home/root/xovi/exthome/appload/$app"; then
     test -s "/home/root/xovi/exthome/appload/$app/manifest.json"
